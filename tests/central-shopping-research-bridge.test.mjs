@@ -1,4 +1,5 @@
 import test from 'node:test';
+import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -80,4 +81,25 @@ test('Apps Script orchestrator is logical, Seed-first and does not start public 
   assert.match(source, /publicPublishHumanGate:true/);
   assert.match(source, /externalCrawlStarted:false/);
   assert.match(source, /publicPublishStarted:false/);
+});
+
+test('shopping recommendation fails closed for invalid costs, unavailable stock and travel booking lanes', () => {
+  const source = fs.readFileSync(path.join(root, 'apps-script', 'CentralShoppingContentOrchestrator.gs'), 'utf8');
+  const context = vm.createContext({});
+  vm.runInContext(source, context, {timeout:1000});
+  const build = context.buildShoppingContentPackageV1;
+  const base = {appId:'APP_INTERIOR', taskId:'OFFLINE_TEST', packageId:'FIXTURE', shoppingRequired:true,
+    offer:{priceVerified:true,totalCost:15000,availabilityVerified:true,availability:'IN_STOCK'},
+    evidence:{productIdentityVerified:true,officialSourceVerified:true}};
+  const offer = (overrides) => ({...base,offer:{...base.offer,...overrides}});
+  const H = 'COMMERCE_HOLD_ORGANIC_DRAFT_OK', R = 'DRAFT_READY';
+  const cases = [
+    [base,R],[offer({totalCost:'15000'}),R],[offer({availability:'AVAILABLE'}),R],
+    [offer({totalCost:null}),H],[offer({totalCost:''}),H],[offer({totalCost:-1}),H],
+    [offer({totalCost:0}),H],[offer({totalCost:true}),H],[offer({availability:'OUT_OF_STOCK'}),H],
+    [offer({availability:''}),H],[offer({availability:'UNKNOWN'}),H],[offer({availabilityVerified:false}),H],
+    [{...base,evidence:{officialSourceVerified:true}},H],
+    [{...base,appId:'APP_TRAVEL',query:'hotel reservation'},H]
+  ];
+  for (const [input,expected] of cases) assert.equal(build(input).status,expected);
 });
