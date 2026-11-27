@@ -55,11 +55,15 @@ function buildShoppingContentPackageV1(input) {
 
   var offer = input.offer || {};
   var evidence = input.evidence || {};
-  var priceVerified = offer.priceVerified === true && isFinite(Number(offer.totalCost));
-  var availabilityVerified = offer.availabilityVerified === true && String(offer.availability || '').toUpperCase() !== 'UNKNOWN';
+  var rawCost = offer.totalCost;
+  var hasNumericCost = typeof rawCost === 'number' || (typeof rawCost === 'string' && /^\d+(?:\.\d+)?$/.test(rawCost.trim()));
+  var priceVerified = offer.priceVerified === true && hasNumericCost && isFinite(Number(rawCost)) && Number(rawCost) > 0;
+  var stockState = String(offer.availability || '').trim().toUpperCase();
+  // Fail closed: provider adapter must explicitly normalize a verified available offer.
+  var availabilityVerified = offer.availabilityVerified === true && ['AVAILABLE','IN_STOCK'].indexOf(stockState) >= 0;
   var productIdentityVerified = evidence.productIdentityVerified === true;
   var repeatedSignalQualified = evidence.repeatedSignalQualified === true || evidence.officialSourceVerified === true;
-  var recommendationReady = priceVerified && availabilityVerified && productIdentityVerified && repeatedSignalQualified;
+  var recommendationReady = need.route !== 'TRAVEL_LIVE_BOOKING_LANE' && priceVerified && availabilityVerified && productIdentityVerified && repeatedSignalQualified;
   var commercialRelationship = input.affiliate === true || input.sponsored === true || input.freeProduct === true || input.paidPlacement === true;
   var outputMode = String(input.outputMode || 'ARTICLE').toUpperCase();
 
