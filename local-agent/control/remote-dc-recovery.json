@@ -1,5 +1,5 @@
 {
-  "enabled": true,
+  "enabled": false,
   "requestId": "RDC_SION_UE_RECOVERY_20261029_0703KST",
   "target": "BOOK-1HE2THGKRA",
   "reason": "RemoteDC dropped offline immediately after UE5.8 Sion MetaHuman startup check on 2026-10-29 07:03 KST. Reuse existing recovery lineage; verify first, recover only if unhealthy.",
