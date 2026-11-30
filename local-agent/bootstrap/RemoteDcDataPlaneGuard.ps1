@@ -58,7 +58,9 @@ function RunPythonControlWorker{
   }catch{$o.error=$_.Exception.Message}
   return [pscustomobject]$o
 }
-$pyControl=RunPythonControlWorker
+# PythonControl has one owner (its scheduled task / existing AutoResume lane).
+# Remote recovery is independent; never download or execute Python through this guard.
+$pyControl=[pscustomobject]@{ok=$false;fetched=$false;ran=$false;exitCode=$null;error='DELEGATED_TO_CANONICAL_OWNER_NO_CALL'}
 $control=FetchControl
 $state=$null;try{if(Test-Path $StatePath){$state=Get-Content $StatePath -Raw -Encoding UTF8|ConvertFrom-Json}}catch{}
 $requestId=if($control){[string]$control.requestId}else{''};$enabled=[bool]($control-and$control.enabled);$target=if($control){[string]$control.target}else{''};$localComputerName=if([string]$env:COMPUTERNAME){[string]$env:COMPUTERNAME}else{[Environment]::MachineName};$targetOk=[bool]((-not$target)-or($target.Trim()-eq([string]$localComputerName).Trim()));$Package=if($control-and[string]$control.package){[string]$control.package}else{$AllowedPackage};$packageOk=($Package-eq$AllowedPackage);$expiresAt=if($control){[string]$control.expiresAt}else{''};$expired=$false;if($expiresAt){try{$expired=([DateTimeOffset]::Parse($expiresAt).UtcDateTime-lt[DateTime]::UtcNow)}catch{$expired=$true}}
