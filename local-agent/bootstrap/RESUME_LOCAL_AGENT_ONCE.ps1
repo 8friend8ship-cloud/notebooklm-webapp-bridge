@@ -9,8 +9,8 @@ $Receipt='RESUME_TABLET_PRIMARY_HOLD_GUARD_LATEST.json'
 $RepairReceipt='RDC_DATAPLANE_RECYCLE_V1_20260911.json'
 $KeepAliveLocal=Join-Path $Root 'DesktopCommanderKeepAlive.ps1'
 $DataPlaneGuardLocal=Join-Path $Root 'RemoteDcDataPlaneGuard.ps1'
-$DataPlaneCommit='9c6fe28acd1245fbe7a9b7ba13c856b0ff54e6c0'
-$DataPlaneBlob='d76a6f4f101287ea0651eb139f52fc62ce511660'
+$DataPlaneCommit='b15875bc4ab06fe835c2360cce7ad264883a5352'
+$DataPlaneBlob='f9e14d3c578171f6642169807e45c86eb0cec282'
 New-Item -ItemType Directory -Force -Path $Root|Out-Null
 function GitBlobSha1([string]$Path){$b=[IO.File]::ReadAllBytes($Path);$h=[Text.Encoding]::ASCII.GetBytes(('blob '+$b.Length+[char]0));$a=New-Object byte[]($h.Length+$b.Length);[Buffer]::BlockCopy($h,0,$a,0,$h.Length);[Buffer]::BlockCopy($b,0,$a,$h.Length,$b.Length);$s=[Security.Cryptography.SHA1]::Create();try{return (($s.ComputeHash($a)|ForEach-Object{$_.ToString('x2')})-join '')}finally{$s.Dispose()}}
 function FindCentral{$n=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('MDBf7KSR7JWZ7JeQ7J207KCE7Yq4'));$m=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('64K0IOuTnOudvOydtOu4jA=='));foreach($d in @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue)){foreach($c in @((Join-Path $d.Root $n),(Join-Path $d.Root ($m+'\'+$n)),(Join-Path $d.Root ('My Drive\'+$n)),(Join-Path $d.Root ('Google Drive\'+$n)))){if(Test-Path -LiteralPath $c -PathType Container){return $c}}};''}
