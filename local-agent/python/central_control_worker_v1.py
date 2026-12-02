@@ -724,33 +724,42 @@ def _evidence(path:Path, role:str):
     state=str(obj.get("status",obj.get("state",obj.get("managerState","PRESENT"))))
     return {"role":role,"path":str(path),"exists":True,"mtimeKst":ts.isoformat(),"ageSeconds":age,"state":state}
 
-def _latest_first_unfinished(path:Path):
+def _latest_record_checkpoint(path: Path):
+    """Read the latest event emitted by the bridge, even when other work is appended later."""
     try:
-        lines=path.read_text(encoding="utf-8-sig",errors="replace").splitlines()
-        hits=[]
-        for i,line in enumerate(lines):
-            m=re.match(r"^[ \t]*(?:[-*][ \t]*)?FIRST_UNFINISHED[ \t]*[:=][ \t]*(.*?)[ \t]*$",line,re.I)
-            if not m:
-                continue
-            value=m.group(1).strip().strip("` ")
-            if not value:
-                j=i+1
-                while j<len(lines) and not lines[j].strip():
-                    j+=1
-                if j<len(lines):
-                    value=re.sub(r"^[ \t]*(?:[-*][ \t]*)?","",lines[j]).strip().strip("` ")
-            if value:
-                hits.append(value)
-        return hits[-1] if hits else ""
-    except Exception:
-        return ""
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        header = re.compile(r"^## (\S+) OPENAI PYTHON AUTO-BRIDGE NODE EVENT\s*$")
+        start, match = next((i, m) for i in range(len(lines) - 1, -1, -1)
+                            if (m := header.fullmatch(lines[i])))
+        event_at = datetime.fromisoformat(match.group(1))
+        if event_at.tzinfo is None:
+            return None
+        fields = {}
+        for line in lines[start + 1:]:
+            if re.match(r"^#{1,2}\s", line):
+                break
+            key, sep, value = line.partition(":")
+            if sep and key in {"LINEAGE", "EVENT_SIGNATURE", "FIRST_UNFINISHED"}:
+                if key in fields:
+                    return None
+                fields[key] = value.strip()
+        if (fields.get("LINEAGE") != "DUAL_EYE_MULTI_BRAIN_BRIDGE_V1"
+                or not re.fullmatch(r"[a-f0-9]{64}", fields.get("EVENT_SIGNATURE", ""))
+                or not fields.get("FIRST_UNFINISHED")):
+            return None
+        return event_at, fields["EVENT_SIGNATURE"], fields["FIRST_UNFINISHED"]
+    except (OSError, UnicodeError, ValueError, StopIteration):
+        return None
+
 
 def _reconcile_continuity_from_records(continuity_path:Path):
     project_root=Path(os.environ.get("USERPROFILE","."))/"HomeDesignAutomationV7"
     central_log_path=project_root/"CentralAgentManager"/"GEMINI_ALL_PROJECT_WORKFLOW_NODELOG_20261003.md"
     ebook_path=project_root/"logs"/"lumi_ebook"/"LUMI_EBOOK_CHAT_APPEND_20260925.md"
-    central_first=_latest_first_unfinished(central_log_path)
-    ebook_first=_latest_first_unfinished(ebook_path)
+    central_event=_latest_record_checkpoint(central_log_path)
+    ebook_event=_latest_record_checkpoint(ebook_path)
+    central_first=central_event[2] if central_event else ""
+    ebook_first=ebook_event[2] if ebook_event else ""
     out={
         "ok":False,
         "state":"NO_RECORD_AUTHORITY",
@@ -761,7 +770,7 @@ def _reconcile_continuity_from_records(continuity_path:Path):
     }
     if not central_first or not ebook_first:
         return out
-    if central_first!=ebook_first:
+    if central_event!=ebook_event:
         out["state"]="HOLD_RECORD_AUTHORITY_CONFLICT"
         return out
     st=load_state(continuity_path)
@@ -778,7 +787,7 @@ def _reconcile_continuity_from_records(continuity_path:Path):
         })
         return out
     try:
-        latest_record_mtime=max(central_log_path.stat().st_mtime,ebook_path.stat().st_mtime)
+        latest_record_mtime=central_event[0].timestamp()
         continuity_mtime=continuity_path.stat().st_mtime
     except Exception:
         out["state"]="HOLD_RECORD_MTIME_UNAVAILABLE"
@@ -988,8 +997,10 @@ def openai_cross_validate(root:Path):
     record_reconcile=_reconcile_continuity_from_records(continuity_path)
     c=_read_obj(continuity_path); plan=_read_obj(plan_path); three=_read_obj(three_path); gem=_read_obj(gemini_path); nb=_read_obj(notebook_path)
     first=str(c.get("first_unfinished",""))
-    central_first=_latest_first_unfinished(central_log_path)
-    ebook_first=_latest_first_unfinished(ebook_path)
+    central_event=_latest_record_checkpoint(central_log_path)
+    ebook_event=_latest_record_checkpoint(ebook_path)
+    central_first=central_event[2] if central_event else ""
+    ebook_first=ebook_event[2] if ebook_event else ""
     record_authority_current=bool(
         record_reconcile.get("ok")
         and first
@@ -1003,7 +1014,7 @@ def openai_cross_validate(root:Path):
         "continuity_vs_three_pack": bool(first and first==str((((three.get("latest") or {}).get("continuity") or {}).get("firstUnfinished","")))),
         "continuity_vs_gemini_eye": bool((not gem) or first==str(gem.get("continuityFirstUnfinished",""))),
         "continuity_vs_notebook": bool((not nb) or first==str(nb.get("continuityFirstUnfinished",""))),
-        "central_nodelog_vs_ebook": bool(central_first and central_first==ebook_first),
+        "central_nodelog_vs_ebook": bool(central_event and central_event==ebook_event),
         "continuity_vs_central_nodelog": bool(first and first==central_first),
         "continuity_vs_ebook": bool(first and first==ebook_first),
         "record_authority_current": record_authority_current,
