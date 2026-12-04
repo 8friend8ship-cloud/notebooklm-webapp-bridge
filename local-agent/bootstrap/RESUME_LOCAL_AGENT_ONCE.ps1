@@ -1,4 +1,4 @@
-param()
+﻿param()
 $ErrorActionPreference='Continue'
 $ProgressPreference='SilentlyContinue'
 $Version='RESUME_V12_PINNED_RDC_0251_20260921'
@@ -18,16 +18,30 @@ function Save($o){try{$j=$o|ConvertTo-Json -Depth 40;$j|Set-Content -LiteralPath
 function SaveRepair($o){try{$j=$o|ConvertTo-Json -Depth 40;$j|Set-Content -LiteralPath (Join-Path $Root $RepairReceipt) -Encoding UTF8;$c=FindCentral;if($c){$d=Join-Path $c 'Runtime_Readback';New-Item -ItemType Directory -Force -Path $d|Out-Null;$j|Set-Content -LiteralPath (Join-Path $d $RepairReceipt) -Encoding UTF8}}catch{}}
 function StableViaRaw{$o=[ordered]@{ok=$false;enabled=$true;version='';notes='';sha='';transport='RAW';error=''};$tmp=Join-Path $Root 'stable_agent_raw.tmp';try{Invoke-WebRequest -UseBasicParsing -Uri ('https://raw.githubusercontent.com/'+$Repo+'/main/local-agent/stable/agent.json?cb='+[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) -Headers @{'User-Agent'='HomeDesign-Resume-V11'} -OutFile $tmp -TimeoutSec 10;$o.sha=(GitBlobSha1 $tmp).ToLowerInvariant();$j=Get-Content $tmp -Raw -Encoding UTF8|ConvertFrom-Json;$o.enabled=[bool]$j.enabled;$o.version=[string]$j.version;$o.notes=[string]$j.notes;$o.ok=$true}catch{$o.error=$_.Exception.Message}finally{Remove-Item $tmp -Force -ErrorAction SilentlyContinue};[pscustomobject]$o}
 function StableViaApi{$o=[ordered]@{ok=$false;enabled=$true;version='';notes='';sha='';transport='API_FALLBACK';error=''};try{$u='https://api.github.com/repos/'+$Repo+'/contents/local-agent/stable/agent.json?ref=main';$x=Invoke-RestMethod -Uri $u -Headers @{'User-Agent'='HomeDesign-Resume-V11';'Accept'='application/vnd.github+json'} -TimeoutSec 10;$o.sha=[string]$x.sha;$j=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(([string]$x.content-replace'\s','')))|ConvertFrom-Json;$o.enabled=[bool]$j.enabled;$o.version=[string]$j.version;$o.notes=[string]$j.notes;$o.ok=$true}catch{$o.error=$_.Exception.Message};[pscustomobject]$o}
+function ResolveRdcGuardPinned {
+  $cached=''
+  if([IO.File]::Exists($DataPlaneGuardLocal)){
+    try{$cached=(GitBlobSha1 $DataPlaneGuardLocal).ToLowerInvariant()}catch{}
+  }
+  if($cached -eq $DataPlaneBlob){return [pscustomobject]@{sha=$cached;fetched=$false;cacheVerified=$true}}
+  $tmp=$DataPlaneGuardLocal+'.'+[guid]::NewGuid().ToString('N')+'.download'
+  try{
+    $u='https://raw.githubusercontent.com/'+$Repo+'/'+$DataPlaneCommit+'/local-agent/bootstrap/RemoteDcDataPlaneGuard.ps1'
+    Invoke-WebRequest -UseBasicParsing -Uri $u -Headers @{'User-Agent'='HomeDesign-RdcGuard-V12-Pinned'} -OutFile $tmp -TimeoutSec 30 -ErrorAction Stop
+    $sha=(GitBlobSha1 $tmp).ToLowerInvariant()
+    if($sha -ne $DataPlaneBlob){throw ('DATAPLANE_PIN_SHA_MISMATCH actual='+$sha)}
+    if([IO.File]::Exists($DataPlaneGuardLocal)){[IO.File]::Replace($tmp,$DataPlaneGuardLocal,($DataPlaneGuardLocal+'.backup.'+[guid]::NewGuid().ToString('N')),$false)}else{[IO.File]::Move($tmp,$DataPlaneGuardLocal)}
+    if((GitBlobSha1 $DataPlaneGuardLocal).ToLowerInvariant() -ne $DataPlaneBlob){throw 'DATAPLANE_READBACK_MISMATCH'}
+    return [pscustomobject]@{sha=$sha;fetched=$true;cacheVerified=$false}
+  }finally{if([IO.File]::Exists($tmp)){[IO.File]::Delete($tmp)}}
+}
 function RunRdcDataPlaneGuard{
   $r=[ordered]@{ok=$true;action='RDC_REQUEST_ID_GUARD';version=$Version;startedAt=(Get-Date).ToString('o');source='AUTORESUME_EXISTING_LANE';guardFetched=$false;guardSha='';guardExit=$null;errors=@();newTrigger=$false;newOAuth=$false;broadNodeKill=$false;globalExecutionPolicyChanged=$false}
   try{
-    $tmp=$DataPlaneGuardLocal+'.download'
-    $u='https://raw.githubusercontent.com/'+$Repo+'/'+$DataPlaneCommit+'/local-agent/bootstrap/RemoteDcDataPlaneGuard.ps1'
-    Invoke-WebRequest -UseBasicParsing -Uri $u -Headers @{'User-Agent'='HomeDesign-RdcGuard-V12-Pinned'} -OutFile $tmp -TimeoutSec 30
-    $r.guardSha=(GitBlobSha1 $tmp).ToLowerInvariant()
-    if($r.guardSha-ne$DataPlaneBlob){Remove-Item $tmp -Force -ErrorAction SilentlyContinue;throw ('DATAPLANE_PIN_SHA_MISMATCH actual='+$r.guardSha)}
-    Move-Item -LiteralPath $tmp -Destination $DataPlaneGuardLocal -Force
-    $r.guardFetched=$true
+    $pin=ResolveRdcGuardPinned
+    $r.guardSha=$pin.sha
+    $r.guardFetched=$pin.fetched
+    $r.guardCacheVerified=$pin.cacheVerified
     $raw=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $DataPlaneGuardLocal 2>&1|Out-String
     $r.guardExit=$LASTEXITCODE
     $r.guardOutput=$raw.Trim()
