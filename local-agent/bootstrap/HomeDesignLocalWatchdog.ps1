@@ -7,6 +7,8 @@ $SupervisorCommit='33ce19639cd98348f05938028ae052a9926a499e'
 $SupervisorBlob='866ba220ee121cb34fc9fb12ff978c33105320b3'
 $FlowGuardCommit='f37b270a93015701dc1800e53d580e953f6cea1c'
 $FlowGuardBlob='d81d03c728889eb9cd1564f11dc061dc82b7c836'
+$RecoveryCommit='83e7e1015966c163fc47053264b40f2dd3af5ab6'
+$RecoveryBlob='5f89e26561fa5d8ab590a11ff55e2538ddaba4a5'
 $LegacyBlob='ecd3a75d2ad8314a44772d91df1905632eeec94d'
 $Base=Join-Path $env:LOCALAPPDATA 'HomeDesignAutomationV7'
 $Root=Join-Path $Base 'LocalAgent'
@@ -143,7 +145,7 @@ if($cf.ok){$needs=(-not(Test-Path $cleanupLocal));$fetchedText=[Text.Encoding]::
 $supervisorLocal=Join-Path $Root 'CentralAgentTabSupervisor.ps1'
 $recoveryLocal=Join-Path $Root 'CentralTabAutoRecovery.ps1'
 try{$f=FetchPinnedBytes $SupervisorCommit 'local-agent/bootstrap/CentralAgentTabSupervisor.ps1' $SupervisorBlob 12;if($f.ok){$need=(-not(Test-Path $supervisorLocal));if(-not$need){$need=((GitBlobSha1 $supervisorLocal).ToLowerInvariant()-ne([string]$f.sha).ToLowerInvariant())};if($need){[IO.File]::WriteAllBytes(($supervisorLocal+'.download'),[byte[]]$f.bytes);Move-Item ($supervisorLocal+'.download') $supervisorLocal -Force}}}catch{}
-try{$f=FetchRepoBytes 'local-agent/bootstrap/CentralTabAutoRecovery.ps1' 12;if($f.ok){$need=(-not(Test-Path $recoveryLocal));if(-not$need){$need=((GitBlobSha1 $recoveryLocal).ToLowerInvariant()-ne([string]$f.sha).ToLowerInvariant())};if($need){[IO.File]::WriteAllBytes(($recoveryLocal+'.download'),[byte[]]$f.bytes);Move-Item ($recoveryLocal+'.download') $recoveryLocal -Force}}}catch{}
+try{$f=FetchPinnedBytes $RecoveryCommit 'local-agent/bootstrap/CentralTabAutoRecovery.ps1' $RecoveryBlob 12;if($f.ok){$need=(-not(Test-Path $recoveryLocal));if(-not$need){$need=((GitBlobSha1 $recoveryLocal).ToLowerInvariant()-ne([string]$f.sha).ToLowerInvariant())};if($need){[IO.File]::WriteAllBytes(($recoveryLocal+'.download'),[byte[]]$f.bytes);Move-Item ($recoveryLocal+'.download') $recoveryLocal -Force}}}catch{}
 if((Test-Path $supervisorLocal)-and((GitBlobSha1 $supervisorLocal).ToLowerInvariant()-eq$SupervisorBlob)){$supervisorRc=RunBoundedPowerShell $supervisorLocal 120;if($supervisorRc-eq124){Save (Join-Path $Root 'SUPERVISOR_TIMEOUT_LAST.json') 'SUPERVISOR_TIMEOUT_LAST.json' ([ordered]@{ok=$false;status='SUPERVISOR_TIMEOUT';version=$Version;timeoutSeconds=120;timestamp=(Get-Date).ToString('o')})}}else{Save (Join-Path $Root 'SUPERVISOR_TIMEOUT_LAST.json') 'SUPERVISOR_TIMEOUT_LAST.json' ([ordered]@{ok=$false;status='SUPERVISOR_PIN_UNVERIFIED_HOLD';version=$Version;timestamp=(Get-Date).ToString('o')})}
 }catch{}
 try{
