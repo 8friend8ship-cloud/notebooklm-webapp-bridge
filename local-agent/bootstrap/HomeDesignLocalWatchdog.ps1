@@ -3,8 +3,12 @@ $ErrorActionPreference='Continue'
 $ProgressPreference='SilentlyContinue'
 $Version='WATCHDOG_V27_P0_RDC_CANONICAL_PYTHON_20261013'
 $Repo='8friend8ship-cloud/notebooklm-webapp-bridge'
-$SupervisorCommit='a329971bdfd4bd9c7f2a84fc36c9ae768091d457'
-$SupervisorBlob='934e37d58c6fa139131054a3ce4db1830e7f49da'
+$SupervisorCommit='33ce19639cd98348f05938028ae052a9926a499e'
+$SupervisorBlob='866ba220ee121cb34fc9fb12ff978c33105320b3'
+$FlowGuardCommit='f37b270a93015701dc1800e53d580e953f6cea1c'
+$FlowGuardBlob='d81d03c728889eb9cd1564f11dc061dc82b7c836'
+$RecoveryCommit='83e7e1015966c163fc47053264b40f2dd3af5ab6'
+$RecoveryBlob='5f89e26561fa5d8ab590a11ff55e2538ddaba4a5'
 $LegacyBlob='ecd3a75d2ad8314a44772d91df1905632eeec94d'
 $Base=Join-Path $env:LOCALAPPDATA 'HomeDesignAutomationV7'
 $Root=Join-Path $Base 'LocalAgent'
@@ -56,13 +60,13 @@ function EnsureFlowCdp{
   $before=FlowCdpHealthy
   $guard=$null
   try{
-    $gf=FetchRepoBytes 'local-agent/bootstrap/FlowDemandGuard.ps1' 12
+    $gf=FetchPinnedBytes $FlowGuardCommit 'local-agent/bootstrap/FlowDemandGuard.ps1' $FlowGuardBlob 12
     if($gf.ok){$need=(-not(Test-Path $FlowGuardLocal));if(-not$need){$need=((GitBlobSha1 $FlowGuardLocal).ToLowerInvariant()-ne([string]$gf.sha).ToLowerInvariant())};if($need){[IO.File]::WriteAllBytes(($FlowGuardLocal+'.download'),[byte[]]$gf.bytes);Move-Item ($FlowGuardLocal+'.download') $FlowGuardLocal -Force}}
-    if(Test-Path $FlowGuardLocal){$raw=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $FlowGuardLocal -Apply 2>&1|Out-String;try{$guard=$raw|ConvertFrom-Json}catch{}}
+    if($gf.ok-and(Test-Path $FlowGuardLocal)-and((GitBlobSha1 $FlowGuardLocal).ToLowerInvariant()-eq$FlowGuardBlob)){$raw=& powershell.exe -NoProfile -NonInteractive -File $FlowGuardLocal -Apply 2>&1|Out-String;try{$guard=$raw|ConvertFrom-Json;if(-not[bool]$guard.ok){$guard=$null}}catch{}}
   }catch{}
   if($guard-and-not[bool]$guard.allowOpen){return [pscustomobject]@{before=$before;started=$false;ok=$true;error='';demandGuard=[string]$guard.decision;allowOpen=$false}}
   $o=[ordered]@{before=$before;started=$false;ok=$false;error='';demandGuard=$(if($guard){[string]$guard.decision}else{'GUARD_UNAVAILABLE_FAIL_CLOSED'});allowOpen=[bool]($guard-and$guard.allowOpen)}
-  if(-not$guard){$o.ok=$true;return [pscustomobject]$o}
+  if(-not$guard){$o.ok=$false;$o.error='FLOW_GUARD_UNAVAILABLE_OR_UNVERIFIED';return [pscustomobject]$o}
   if($before){$o.ok=$true;return [pscustomobject]$o}
   try{$chrome=Get-ChildItem -LiteralPath (Join-Path $Base 'ChromeForTesting') -Recurse -Filter chrome.exe -File -ErrorAction Stop|Sort-Object FullName -Descending|Select-Object -First 1;if(-not$chrome){throw 'FLOW_CFT_CHROME_MISSING'};$ext=Join-Path $Base 'Extension\NotebookLM-WebApp-Bridge';if(-not(Test-Path $ext)){throw 'FLOW_EXTENSION_MISSING'};$args=@("--user-data-dir=$DedicatedUserData",'--profile-directory=Default',"--load-extension=$ext",'--remote-debugging-port=9224','--remote-debugging-address=127.0.0.1','--no-first-run','--no-default-browser-check','--disable-session-crashed-bubble','https://labs.google/fx/tools/flow');Start-Process -FilePath $chrome.FullName -ArgumentList $args -WorkingDirectory $chrome.DirectoryName|Out-Null;$o.started=$true;$deadline=(Get-Date).AddSeconds(20);while((Get-Date)-lt$deadline){Start-Sleep -Milliseconds 500;if(FlowCdpHealthy){$o.ok=$true;break}};if(-not$o.ok){throw 'FLOW_CDP_9224_START_TIMEOUT'}}catch{$o.error=$_.Exception.Message};[pscustomobject]$o
 }
@@ -141,8 +145,8 @@ if($cf.ok){$needs=(-not(Test-Path $cleanupLocal));$fetchedText=[Text.Encoding]::
 $supervisorLocal=Join-Path $Root 'CentralAgentTabSupervisor.ps1'
 $recoveryLocal=Join-Path $Root 'CentralTabAutoRecovery.ps1'
 try{$f=FetchPinnedBytes $SupervisorCommit 'local-agent/bootstrap/CentralAgentTabSupervisor.ps1' $SupervisorBlob 12;if($f.ok){$need=(-not(Test-Path $supervisorLocal));if(-not$need){$need=((GitBlobSha1 $supervisorLocal).ToLowerInvariant()-ne([string]$f.sha).ToLowerInvariant())};if($need){[IO.File]::WriteAllBytes(($supervisorLocal+'.download'),[byte[]]$f.bytes);Move-Item ($supervisorLocal+'.download') $supervisorLocal -Force}}}catch{}
-try{$f=FetchRepoBytes 'local-agent/bootstrap/CentralTabAutoRecovery.ps1' 12;if($f.ok){$need=(-not(Test-Path $recoveryLocal));if(-not$need){$need=((GitBlobSha1 $recoveryLocal).ToLowerInvariant()-ne([string]$f.sha).ToLowerInvariant())};if($need){[IO.File]::WriteAllBytes(($recoveryLocal+'.download'),[byte[]]$f.bytes);Move-Item ($recoveryLocal+'.download') $recoveryLocal -Force}}}catch{}
-if(Test-Path $supervisorLocal){$supervisorRc=RunBoundedPowerShell $supervisorLocal 120;if($supervisorRc-eq124){Save (Join-Path $Root 'SUPERVISOR_TIMEOUT_LAST.json') 'SUPERVISOR_TIMEOUT_LAST.json' ([ordered]@{ok=$false;status='SUPERVISOR_TIMEOUT';version=$Version;timeoutSeconds=120;timestamp=(Get-Date).ToString('o')})}}elseif(Test-Path $cleanupLocal){& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $cleanupLocal|Out-Null}
+try{$f=FetchPinnedBytes $RecoveryCommit 'local-agent/bootstrap/CentralTabAutoRecovery.ps1' $RecoveryBlob 12;if($f.ok){$need=(-not(Test-Path $recoveryLocal));if(-not$need){$need=((GitBlobSha1 $recoveryLocal).ToLowerInvariant()-ne([string]$f.sha).ToLowerInvariant())};if($need){[IO.File]::WriteAllBytes(($recoveryLocal+'.download'),[byte[]]$f.bytes);Move-Item ($recoveryLocal+'.download') $recoveryLocal -Force}}}catch{}
+if((Test-Path $supervisorLocal)-and((GitBlobSha1 $supervisorLocal).ToLowerInvariant()-eq$SupervisorBlob)){$supervisorRc=RunBoundedPowerShell $supervisorLocal 120;if($supervisorRc-eq124){Save (Join-Path $Root 'SUPERVISOR_TIMEOUT_LAST.json') 'SUPERVISOR_TIMEOUT_LAST.json' ([ordered]@{ok=$false;status='SUPERVISOR_TIMEOUT';version=$Version;timeoutSeconds=120;timestamp=(Get-Date).ToString('o')})}}else{Save (Join-Path $Root 'SUPERVISOR_TIMEOUT_LAST.json') 'SUPERVISOR_TIMEOUT_LAST.json' ([ordered]@{ok=$false;status='SUPERVISOR_PIN_UNVERIFIED_HOLD';version=$Version;timestamp=(Get-Date).ToString('o')})}
 }catch{}
 try{
   $auditLocal=Join-Path $Root 'NotebookAuditPack.ps1'

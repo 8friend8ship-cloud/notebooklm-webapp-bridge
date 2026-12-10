@@ -24,7 +24,7 @@ $RequiredFlowPattern='^FLOW_DEMAND_GUARD_V1_'
 $Pins=@{
  'local-agent/bootstrap/CentralAgentPowerContinuityGuard.ps1'=@{commit='32f4f0ed313ed9bd1e3f232d26ef067f4c63f470';sha='faa31c429ebebc7f29139ddc7e3f51991bc12a28';dest=$PowerGuardScript}
  'local-agent/bootstrap/DesktopCommanderKeepAlive.ps1'=@{commit='6d09a1583a6c09b331ed73866f02592bebb4af06';sha='5f2926ca031ac4726535d2655c51b394d8869ab1';dest=$RemoteGuardScript}
- 'local-agent/bootstrap/FlowDemandGuard.ps1'=@{commit='15cf8b4a01a5d0e157289a459f1d102fafb78fe6';sha='64742526c4a32657786aa7aabae999c501c9f673';dest=$FlowDemandScript}
+ 'local-agent/bootstrap/FlowDemandGuard.ps1'=@{commit='f37b270a93015701dc1800e53d580e953f6cea1c';sha='d81d03c728889eb9cd1564f11dc061dc82b7c836';dest=$FlowDemandScript}
  'local-agent/bootstrap/WindowActivitySupervisor.ps1'=@{commit='fc9fdc8bdd93a0698f62256b4d85d8e4d0d81a9e';sha='cac5bf7baf46058c15443d0c28714dbbed22ad69';dest=$WindowActivityScript}
  'local-agent/bootstrap/InactiveProcessGovernor.ps1'=@{commit='5d4cd5171d031c9d8252f03adb06925f5380181f';sha='5a9df27edd089d62f2eaf473a6cbdb984bd287b2';dest=$InactiveGovernorScript}
  'local-agent/bootstrap/WorkloadAdmissionGovernor.ps1'=@{commit='8a8d3a3d1d5fdcb1ce55afb13c9a9579b3ae1b52';sha='89b5889714fcf92855dcadc5b5a573bf694055a6';dest=$WorkloadGovernorScript}

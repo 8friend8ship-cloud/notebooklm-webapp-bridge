@@ -12,10 +12,10 @@ $KeepAliveLocal=Join-Path $Root 'DesktopCommanderKeepAlive.ps1'
 $OpenAISyncLocal=Join-Path $Root 'OpenAIWebSyncGuard.ps1'
 $DriveMirrorFixLocal=Join-Path $Root 'DriveMirrorExactDiffFinalize.py'
 $PythonControlLocal=Join-Path $Root 'central_control_worker_v1.py'
-$WatchdogCommit='06f3959b43de365776e0bf9ad56b338dc14ca6d4'
+$WatchdogCommit='8c56e31235cb9bab03856073f8e4b268a9b3e839'
 $KeepAliveCommit='178eb2c03fcc1b992d94e03fe0d9873cc9cd9a55'
 $KeepAliveBlob='dd9000c76c76e62c5da982f6fc7ee2ffbd56357c'
-$WatchdogBlob='ab2e1e7225c095e9f9b447aba90a5360a7448537'
+$WatchdogBlob='dad1cf94ba01f90deaf2e50c0fd7c79cf75b76c2'
 $ResumeCommit='91c35b421446d7ddaab22731ca4089deb32c9f20'
 $ResumeBlob='00024421ddabb3e86253fa96f4030ab49c324495'
 New-Item -ItemType Directory -Force -Path $Root|Out-Null
@@ -101,7 +101,7 @@ try{
   }
 }catch{Log ('MORNING_INTERACTIVE_RESUME_EXCEPTION '+$_.Exception.Message)}
 try{$taskRepair=RepairVisibleScheduledActions;Log ('HIDDEN_TASK_REPAIR count='+@($taskRepair).Count)}catch{Log ('HIDDEN_TASK_REPAIR_FAILED '+$_.Exception.Message)}
-try{[void](RefreshPinnedFile $WatchdogCommit $WatchdogBlob 'local-agent/bootstrap/HomeDesignLocalWatchdog.ps1' $WatchdogLocal 'WATCHDOG')}catch{Log ('WATCHDOG_REFRESH_FAILED '+$_.Exception.Message);if(-not(Test-Path -LiteralPath $WatchdogLocal)){exit 2}}
+try{[void](RefreshPinnedFile $WatchdogCommit $WatchdogBlob 'local-agent/bootstrap/HomeDesignLocalWatchdog.ps1' $WatchdogLocal 'WATCHDOG');if((-not(Test-Path -LiteralPath $WatchdogLocal))-or((GitBlobSha1 $WatchdogLocal).ToLowerInvariant()-ne$WatchdogBlob)){throw 'WATCHDOG_PIN_UNVERIFIED'}}catch{Log ('WATCHDOG_REFRESH_FAILED '+$_.Exception.Message);exit 2}
 try{[void](RefreshPinnedFile $KeepAliveCommit $KeepAliveBlob 'local-agent/bootstrap/DesktopCommanderKeepAlive.ps1' $KeepAliveLocal 'KEEPALIVE')}catch{Log ('KEEPALIVE_REFRESH_FAILED '+$_.Exception.Message);if(-not(Test-Path -LiteralPath $KeepAliveLocal)){exit 2}}
 try{[void](RefreshFile 'local-agent/bootstrap/AgentBootstrap.ps1' $BootstrapLocal 'BOOTSTRAP')}catch{Log ('BOOTSTRAP_REFRESH_FAILED '+$_.Exception.Message);if(-not(Test-Path -LiteralPath $BootstrapLocal)){exit 2}}
 try{[void](RefreshPinnedFile $ResumeCommit $ResumeBlob 'local-agent/bootstrap/RESUME_LOCAL_AGENT_ONCE.ps1' $ResumeLocal 'RESUME_SCRIPT')}catch{Log ('RESUME_REFRESH_FAILED '+$_.Exception.Message);if(-not(Test-Path -LiteralPath $ResumeLocal)){exit 2}}
