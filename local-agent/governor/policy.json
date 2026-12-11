@@ -76,6 +76,187 @@
       "notes": "Prefer existing local asset bridge; no Chrome replacement unless browser-only need is proven."
     }
   ],
-  "securityHoldNames": ["Save to Google Drive"],
-  "observeOnlyNames": ["UniConverter 다운로드 확장 프로그램", "ChatGPT"]
+  "securityHoldNames": [
+    "Save to Google Drive"
+  ],
+  "observeOnlyNames": [
+    "UniConverter 다운로드 확장 프로그램",
+    "ChatGPT"
+  ],
+  "managementAudit": {
+    "schema": "CHROME_GOVERNOR_CAPABILITY_AUDIT_V1",
+    "scope": "OBSERVE_ONLY_NO_DISPATCH",
+    "baselineDate": "2026-12-11",
+    "source": "88 P480 actual registered manifest readback; P481 router source; P483 candidate; P484 AI Studio listener absent",
+    "identities": [
+      {
+        "service": "FRONT_QA",
+        "id": "dpdklanogbhgimagkhlanambmojliieh",
+        "profile": "NORMAL_CHROME/Default",
+        "observedVersion": "1.0.2",
+        "manifestSha256": "501CC1EDF2E366FEEA188416C5AB692FF33D076A9981EB535B6D65F005C3DAF0",
+        "role": "OBSERVE_ONLY"
+      },
+      {
+        "service": "SKETCHUP",
+        "id": "hegckbbodcngelkcilioacdjhlpmhaen",
+        "profile": "NORMAL_CHROME/Default",
+        "observedVersion": "0.2.0",
+        "manifestSha256": "FFC703BE58AA50446E306E6021E8616F0D0E5936EFEAE20A6274CDE711602A5B",
+        "role": "OBSERVE_ONLY"
+      },
+      {
+        "service": "GOOGLE_AI_LOCAL",
+        "id": "kieodjjlhpefnakodgllmpckepjaggbd",
+        "profile": "NORMAL_CHROME/Default",
+        "observedVersion": "1.0.1",
+        "manifestSha256": "2D67C4B303D64CC59859D7981C9F6A70FAB0C4ED570CF93AE6C8FE13C064E29A",
+        "role": "OBSERVE_ONLY"
+      },
+      {
+        "service": "FLOW_NORMAL",
+        "id": "lgedgmpcikglaajhfclcihicgafimlna",
+        "profile": "NORMAL_CHROME/Default",
+        "observedVersion": "0.1.0",
+        "manifestSha256": "4095F475D2D814FA41B5639D19C304C5B116F23BFA3B7E655552A6A569CF5B5B",
+        "role": "OBSERVE_ONLY"
+      },
+      {
+        "service": "AI_STUDIO",
+        "id": "okppbdphadmdfbfpllpjjnmmemokbccp",
+        "profile": "NORMAL_CHROME/Default",
+        "observedVersion": "0.3.2",
+        "manifestSha256": "0538C8C1D7536E15F1FFB54645CFF83B8653DC5CB7F3C8D50865A307C9F1C25C",
+        "role": "OBSERVE_ONLY",
+        "dependency": "EXISTING_LOCAL_8787_IF_CONFIGURED"
+      },
+      {
+        "service": "SOCIAL_CAPTURE",
+        "id": "pegnnehdjaaeeppdomeonbkoefbfofmi",
+        "profile": "NORMAL_CHROME/Default",
+        "observedVersion": "3.0.1",
+        "manifestSha256": "F8082FAD8FFA6FEF5493C00932C9722327F48404EB01A9879C71E7B6BDEFFFBA",
+        "role": "OBSERVE_ONLY"
+      },
+      {
+        "service": "FLOW_MANAGED",
+        "id": "cmbffldkdiglpbpjiknofigpjnclddhk",
+        "profile": "HOMEDESIGN_CFT/Default",
+        "observedVersion": "0.1.1",
+        "manifestSha256": "B51A578824AE4C16D7ECAEFD796D0344B9BA0E243BD37B0DAAD0D5CA7D75E1CD",
+        "role": "RUN_FLOW_001_APPROVAL_RECHECK"
+      },
+      {
+        "service": "NOTEBOOKLM",
+        "id": "llgjlejpknemhdmckoaifgjnjikceamp",
+        "profile": "HOMEDESIGN_CFT/Default",
+        "observedVersion": "0.2.39",
+        "manifestSha256": "54B3980689AC499D2D551D97C8995FFC2540613B288AABC879F62027830F4A95",
+        "role": "INACTIVE_POLICY_PRESERVED"
+      }
+    ],
+    "capabilityGroups": [
+      {
+        "service": "GEMINI_WEB",
+        "features": [
+          "chat",
+          "research",
+          "Canvas",
+          "Gems",
+          "Skills",
+          "Guided Learning",
+          "teacher",
+          "file/audio/image/video analysis",
+          "music"
+        ],
+        "binding": "P483_REVIEW_ONLY_NO_INSTALLED_ID",
+        "gate": "LIVE_WEB_MODEL_ACCOUNT_QUOTA_AND_OWNER_ACK"
+      },
+      {
+        "service": "GEMINI_CLI",
+        "features": [
+          "difficulty_1_4",
+          "subscription routing",
+          "Codex crosscheck"
+        ],
+        "binding": "EXISTING_AGY_PLAN_ONLY",
+        "gate": "CLI_MODEL_CATALOG_AND_REAL_ACK"
+      },
+      {
+        "service": "GEMINI_NATIVE",
+        "features": [
+          "Eye",
+          "Live",
+          "shared_tabs"
+        ],
+        "binding": "EXISTING_NATIVE_GLIC_ONLY",
+        "gate": "NATIVE_SESSION_AND_ACTUAL_RESPONSE"
+      },
+      {
+        "service": "MUSIC",
+        "features": [
+          "Lyria",
+          "Flow Music",
+          "MUSIC_TEACHER_PACK",
+          "ABSOLUTE_PITCH_EAR_PACK_V1",
+          "O3_STRING_ANALYSIS_PACK_V1",
+          "instrument analysis"
+        ],
+        "binding": "EXISTING_PACKS_NO_NEW_PAID_ROUTE",
+        "gate": "REAL_AUDIO_SOURCE_PCM_SCORE_AND_HUMAN_REVIEW"
+      },
+      {
+        "service": "PUBLISH",
+        "features": [
+          "Blogger",
+          "Naver Blog",
+          "Naver Cafe",
+          "YouTube",
+          "Instagram",
+          "TikTok",
+          "Pinterest"
+        ],
+        "binding": "EXISTING_PLATFORM_OWNER",
+        "gate": "EXACT_EDITOR_TARGET_AND_REAL_POST_READBACK"
+      },
+      {
+        "service": "COLLECTION",
+        "features": [
+          "Pinterest",
+          "shopping",
+          "download",
+          "Drive",
+          "Sheets"
+        ],
+        "binding": "EXISTING_SERVICE_OWNER",
+        "gate": "ACTUAL_ARTIFACT_AND_DRIVE_ACK"
+      },
+      {
+        "service": "VEO",
+        "features": [
+          "video generation"
+        ],
+        "binding": "EXISTING_RUN_FLOW_001_ONLY",
+        "gate": "ACTUAL_MEDIA_AND_DRIVE_ACK"
+      }
+    ],
+    "runtimeGates": [
+      "EXACT_ID_PROFILE_PATH_VERSION_HASH",
+      "OWNER_LEASE_AND_TARGET",
+      "LIVE_SERVICE_DEPENDENCY",
+      "REAL_ACTION_RESULT_X2",
+      "DRIVE_READBACK_X2",
+      "CENTRAL_CONSUMER_ACK"
+    ],
+    "preserve": [
+      "NO_NEW_OAUTH",
+      "NO_PAID_API",
+      "NO_NEW_TRIGGER",
+      "NO_NORMAL_CHROME_MUTATION",
+      "NO_AUTO_INSTALL_OR_DELETE",
+      "NOTEBOOKLM_INACTIVE",
+      "FLOW_EXTENSION_ONLY",
+      "NO_NATIVE_GLIC_REPLACEMENT"
+    ]
+  }
 }
