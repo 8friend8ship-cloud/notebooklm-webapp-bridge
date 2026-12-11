@@ -49,15 +49,37 @@ function Find-CentralFolder {
 
 function Sync-Once {
   $target=Find-CentralFolder
-  if(-not $target){
-    @{ok=$false;status='DRIVE_SYNC_FOLDER_NOT_FOUND';at=(Get-Date).ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath $CachePath -Encoding UTF8
-    return $false
-  }
-  $outDir=Join-Path $target 'Chrome_Extension_Governor';New-Item -ItemType Directory -Force -Path $outDir|Out-Null
-  if(Test-Path -LiteralPath $ReportPath){Copy-Item -LiteralPath $ReportPath -Destination (Join-Path $outDir 'CHROME_EXTENSION_GOVERNOR_RESULT.json') -Force}
-  if(Test-Path -LiteralPath $InventoryPath){Copy-Item -LiteralPath $InventoryPath -Destination (Join-Path $outDir 'CHROME_EXTENSION_INVENTORY.json') -Force}
-  @{ok=$true;status='SYNCED';path=$target;outDir=$outDir;at=(Get-Date).ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath $CachePath -Encoding UTF8
-  return $true
+  $state=@{ok=$false;status='HOLD_LOCAL_COPY';localCopyVerified=$false;cloudVerified=$false;consumerAck=$false;at=(Get-Date).ToString('o')}
+  if(-not $target){$state.status='DRIVE_SYNC_FOLDER_NOT_FOUND';$state|ConvertTo-Json|Set-Content -LiteralPath $CachePath -Encoding UTF8;return $false}
+  $state.path=$target
+  $stage=$null
+  try {
+    if(!(Test-Path -LiteralPath $ReportPath -PathType Leaf) -or !(Test-Path -LiteralPath $InventoryPath -PathType Leaf)){throw 'SOURCE_PAIR_MISSING'}
+    $a=(Get-FileHash -LiteralPath $ReportPath -Algorithm SHA256 -ErrorAction Stop).Hash
+    $b=(Get-FileHash -LiteralPath $InventoryPath -Algorithm SHA256 -ErrorAction Stop).Hash
+    $report=Get-Content -LiteralPath $ReportPath -Raw -Encoding UTF8 -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop
+    $inventory=@(Get-Content -LiteralPath $InventoryPath -Raw -Encoding UTF8 -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop)
+    if($null -eq $report.summary.total -or $report.summary.total -ne $inventory.Count -or @($report.extensions).Count -ne $inventory.Count){throw 'SOURCE_PAIR_COUNT_MISMATCH'}
+    $rk=@($report.extensions|ForEach-Object { @([string]$_.profile,[string]$_.id,[string]$_.installedVersion) -join '|' }|Sort-Object)
+    $ik=@($inventory|ForEach-Object { @([string]$_.profile,[string]$_.id,[string]$_.version) -join '|' }|Sort-Object)
+    if(($rk -join "`n") -cne ($ik -join "`n")){throw 'SOURCE_PAIR_IDENTITY_MISMATCH'}
+    $outDir=Join-Path $target 'Chrome_Extension_Governor'
+    New-Item -ItemType Directory -Force -Path $outDir -ErrorAction Stop|Out-Null
+    $stage=Join-Path $outDir ('.sync-review-'+[guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $stage -ErrorAction Stop|Out-Null
+    $ra=Join-Path $stage 'CHROME_EXTENSION_GOVERNOR_RESULT.json';$rb=Join-Path $stage 'CHROME_EXTENSION_INVENTORY.json'
+    Copy-Item -LiteralPath $ReportPath -Destination $ra -ErrorAction Stop
+    Copy-Item -LiteralPath $InventoryPath -Destination $rb -ErrorAction Stop
+    if((Get-FileHash -LiteralPath $ra -Algorithm SHA256 -ErrorAction Stop).Hash -ne $a -or (Get-FileHash -LiteralPath $rb -Algorithm SHA256 -ErrorAction Stop).Hash -ne $b -or (Get-FileHash -LiteralPath $ReportPath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $a -or (Get-FileHash -LiteralPath $InventoryPath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $b){throw 'SOURCE_CHANGED_OR_STAGE_HASH_MISMATCH'}
+    $dstA=Join-Path $outDir 'CHROME_EXTENSION_GOVERNOR_RESULT.json';$dstB=Join-Path $outDir 'CHROME_EXTENSION_INVENTORY.json'
+    Copy-Item -LiteralPath $ra -Destination $dstA -Force -ErrorAction Stop
+    Copy-Item -LiteralPath $rb -Destination $dstB -Force -ErrorAction Stop
+    if((Get-FileHash -LiteralPath $dstA -Algorithm SHA256 -ErrorAction Stop).Hash -ne $a -or (Get-FileHash -LiteralPath $dstB -Algorithm SHA256 -ErrorAction Stop).Hash -ne $b){throw 'DESTINATION_HASH_MISMATCH'}
+    $state.ok=$true;$state.status='LOCAL_COPY_VERIFIED_CLOUD_PENDING';$state.localCopyVerified=$true;$state.outDir=$outDir;$state.reportSha256=$a;$state.inventorySha256=$b
+  } catch {$state.ok=$false;$state.localCopyVerified=$false;$state.status='HOLD_LOCAL_COPY_FAILED';$state.error=$_.Exception.Message}
+  finally {if($stage -and (Test-Path -LiteralPath $stage)){Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue}}
+  $state|ConvertTo-Json|Set-Content -LiteralPath $CachePath -Encoding UTF8 -ErrorAction Stop
+  return [bool]$state.ok
 }
 
 $mutex=New-Object Threading.Mutex($false,'HomeDesignChromeGovernorDriveSyncV1')
