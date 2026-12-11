@@ -92,12 +92,40 @@ function auditManagement(inventory, policy) {
   return {status:'READ_ONLY_AUDIT',dispatchEnabled:false,identities,capabilities:(config.capabilityGroups??[]).map(g=>({service:g.service,features:g.features,binding:g.binding,gate:g.gate,runtimeVerified:false,dispatchEnabled:false})),runtimeGates:config.runtimeGates??[],preserve:config.preserve??[]};
 }
 
+function auditLegacyReconciliation(inventory, extensions, groups, managementAudit) {
+  const identities=managementAudit?.identities??[];
+  const match=x=>identities.filter(r=>r.id===x.id&&r.profile===x.profile);
+  const legacyDiscrepancies=extensions.filter(x=>x.classification==='CENTRAL_MANAGED'&&!['CHECK_OK','OWNED_BY_LOCAL_AGENT'].includes(x.action)||x.classification==='UNPACKED_UNREGISTERED_HOLD'&&match(x).length>0).map(x=>{
+    const rows=match(x),r=rows.length===1?rows[0]:null;
+    let reason='HOLD_REVIEW_LEGACY_RULE';
+    if(r?.status==='BASELINE_FILE_MATCH_RUNTIME_UNVERIFIED'){
+      if(r.service==='FLOW_MANAGED'&&x.action==='VERSION_DIFF_HOLD_OR_CANONICAL_UPDATE')reason='PROFILE_SPECIFIC_FLOW_BASELINE_NO_DOWNGRADE';
+      else if(r.service==='GOOGLE_AI_LOCAL'&&x.action==='VERSION_DIFF_HOLD_OR_CANONICAL_UPDATE')reason='SOURCE_COMPARISON_REQUIRED_NO_AUTO_UPGRADE';
+      else if(r.service==='SOCIAL_CAPTURE'&&x.classification==='UNPACKED_UNREGISTERED_HOLD')reason='EXACT_ID_REGISTERED_IN_AUDIT_LEGACY_NAME_RULE_PENDING';
+    }
+    return {service:r?.service??null,id:x.id,profile:x.profile,legacyAction:x.action,reason,dispatchEnabled:false,mutationAllowed:false};
+  });
+  const duplicateReview=groups.map(g=>{
+    const items=Array.isArray(g.items)?g.items:[];
+    const ids=new Set(items.map(x=>x.id)),pairs=new Set(items.map(x=>JSON.stringify([x.id,x.profile])));
+    let reason='HOLD_UNCLASSIFIED_DUPLICATE';
+    if(pairs.size<items.length)reason='HOLD_REPEATED_ID_PROFILE';
+    else if(items.length>1&&ids.size===1&&items[0]?.id)reason='CROSS_PROFILE_SAME_ID_KEEP';
+    else if(items.length===2&&items.every(x=>match(x).length===1)&&new Set(items.map(x=>match(x)[0].service)).size===2&&items.every(x=>['FLOW_NORMAL','FLOW_MANAGED'].includes(match(x)[0].service)))reason='FLOW_DISTINCT_PROFILE_ROLES_SHARED_SERVICE_LOCK_REQUIRED';
+    else if(items.length>1)reason='HOLD_SAME_NAME_DISTINCT_ID';
+    return {key:g.key,reason,count:items.length,items:items.map(x=>({id:x.id,profile:x.profile,version:x.installedVersion})),deleteAllowed:false,dispatchEnabled:false};
+  });
+  return {status:'OBSERVE_ONLY_RECONCILIATION',legacyDiscrepancies,duplicateReview,mutationAllowed:false,dispatchEnabled:false};
+}
+
 try {
   const normalRoot=arg('normalRoot'), dedicatedUserData=arg('dedicatedUserData'), dedicatedExtensionRoot=arg('dedicatedExtensionRoot');
   const policy=readJson(arg('policy'))||{}, release=readJson(arg('release'))||{}, agent=readJson(arg('agentState'))||{};
   const reportPath=arg('report'), inventoryPath=arg('inventory'); if(!reportPath||!inventoryPath) throw new Error('missing output paths');
   const inventory=scanInventory(normalRoot,dedicatedUserData,dedicatedExtensionRoot); const extensions=classify(inventory,policy); const dups=duplicates(extensions);
+  const managementAudit=auditManagement(inventory,policy);
+  managementAudit.reconciliation=auditLegacyReconciliation(inventory,extensions,dups,managementAudit);
   const managedProblems=extensions.filter(x=>x.classification==='CENTRAL_MANAGED'&&!['CHECK_OK','OWNED_BY_LOCAL_AGENT'].includes(x.action));
-  const report={ ok:true, version:'CHROME_EXTENSION_GOVERNOR_NODE_FAST_V4_20260824', mode:'AGENT_5MIN_NODE_DIRECT', generatedAt:new Date().toISOString(), scanEngine:'NODE_DIRECT', scanError:'', policyUpdatedAt:String(policy.updatedAt||''), notebookLocalAgent:{agentVersion:agent.agentVersion??null,installedVersion:agent.extensionVersion??null,hostVersion:agent.commandHostVersion??null,hostHealthy:agent.hostHealthy??null,targetBridgeVersion:release.version??null}, summary:{total:extensions.length,centralManaged:extensions.filter(x=>x.classification==='CENTRAL_MANAGED').length,securityHold:extensions.filter(x=>x.classification==='SECURITY_HOLD').length,unpackedUnregistered:extensions.filter(x=>x.classification==='UNPACKED_UNREGISTERED_HOLD').length,duplicates:dups.length,managedProblems:managedProblems.length}, extensions, duplicates:dups, managementAudit:auditManagement(inventory,policy), policy:{noDelete:true,noCredentialRead:true,noNewOAuth:true,noNormalChromeRestart:true} };
+  const report={ ok:true, version:'CHROME_EXTENSION_GOVERNOR_NODE_FAST_V4_20260824', mode:'AGENT_5MIN_NODE_DIRECT', generatedAt:new Date().toISOString(), scanEngine:'NODE_DIRECT', scanError:'', policyUpdatedAt:String(policy.updatedAt||''), notebookLocalAgent:{agentVersion:agent.agentVersion??null,installedVersion:agent.extensionVersion??null,hostVersion:agent.commandHostVersion??null,hostHealthy:agent.hostHealthy??null,targetBridgeVersion:release.version??null}, summary:{total:extensions.length,centralManaged:extensions.filter(x=>x.classification==='CENTRAL_MANAGED').length,securityHold:extensions.filter(x=>x.classification==='SECURITY_HOLD').length,unpackedUnregistered:extensions.filter(x=>x.classification==='UNPACKED_UNREGISTERED_HOLD').length,duplicates:dups.length,managedProblems:managedProblems.length}, extensions, duplicates:dups, managementAudit, policy:{noDelete:true,noCredentialRead:true,noNewOAuth:true,noNormalChromeRestart:true} };
   atomicJson(inventoryPath,inventory); atomicJson(reportPath,report); console.log(JSON.stringify({ok:true,scanEngine:'NODE_DIRECT',count:inventory.length,summary:report.summary,reportPath,inventoryPath}));
 } catch (e) { console.error(String(e?.stack||e)); process.exit(2); }
