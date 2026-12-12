@@ -58,6 +58,22 @@ function classify(inventory, policy) {
     } else if (security.has(String(item.name))) { classification='SECURITY_HOLD'; mode='HOLD_NO_DELETE'; action='USER_REVIEW_REQUIRED_NO_AUTO_DELETE'; }
     else if (observe.has(String(item.name))) { classification='THIRD_PARTY_OBSERVE_ONLY'; mode='OBSERVE_ONLY'; action='NO_AUTO_CHANGE'; }
     else if (item.unpacked) { classification='UNPACKED_UNREGISTERED_HOLD'; mode='HOLD_NO_DELETE'; action='REGISTER_SOURCE_BEFORE_UPDATE'; }
+    // Exact, read-only audit binding overrides ambiguous legacy name rules.
+    const audit=policy?.managementAudit;
+    const scoped=Array.isArray(audit?.identities)?audit.identities.filter(r=>['FLOW_NORMAL','FLOW_MANAGED','SOCIAL_CAPTURE'].includes(r.service)):[];
+    const exact=scoped.filter(r=>r.id===item.id&&r.profile===item.profile);
+    const scopedName=['Flow Agent Bridge','Central Tab → Drive + Sheets Bridge'].includes(item.name);
+    if (audit?.scope==='OBSERVE_ONLY_NO_DISPATCH' && (exact.length||scopedName)) {
+      const b=exact.length===1?exact[0]:null;
+      const matched=b&&item.fileIntegrityOk&&item.manifestVersion===3&&item.version===b.observedVersion&&item.manifestSha256===b.manifestSha256;
+      if (!matched) {
+        classification='UNPACKED_UNREGISTERED_HOLD';mode='HOLD_NO_DELETE';expectedVersion=b?.observedVersion||'';action='REGISTER_SOURCE_BEFORE_UPDATE';
+      } else if (b.service==='SOCIAL_CAPTURE') {
+        classification='REGISTERED_OBSERVE_ONLY';mode='OBSERVE_ONLY';expectedVersion=b.observedVersion;action='NO_AUTO_CHANGE';
+      } else {
+        classification='CENTRAL_MANAGED';mode='VERIFY_ONLY_EXACT_PROFILE_BASELINE';expectedVersion=b.observedVersion;action='CHECK_OK';
+      }
+    }
     return { profile:item.profile, id:item.id, name:item.name, installedVersion:item.version, expectedVersion, classification, mode, action, fileIntegrityOk:!!item.fileIntegrityOk, path:item.path, unpacked:!!item.unpacked, source:item.source, fileErrors:item.fileErrors||[] };
   });
 }
