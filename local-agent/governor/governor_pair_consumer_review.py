@@ -34,3 +34,31 @@ def validate(rb,ib,now,*,pins=PINS):
 if __name__=='__main__':
     rb=pathlib.Path(sys.argv[1]).read_bytes();ib=pathlib.Path(sys.argv[2]).read_bytes()
     print(json.dumps(validate(rb,ib,datetime.datetime.now(datetime.timezone.utc)),sort_keys=True))
+
+IDENTITY_POLICY_SHA='73b11a15c06b919dccdc45799d9dfd238ab16b305de53b85c22adc25af7b71b2'
+CAPABILITY_POLICY_SHA='e8cbaac5e2e9bd2e1d9c913b5ed55269f70cecb9f552d01e300ab7e7f4190f9c'
+# Dynamic review requires a separately pinned handoff, not hashes from the payload.
+def validate_next(rb, ib, now, handoff_bytes, expected_handoff_sha, previous_generated_at):
+    base={**BASE,'record':'CHROME_GOVERNOR_DYNAMIC_PAIR_REVIEW_V1','cursorAdvanceAllowed':False}
+    try:
+        require(isinstance(handoff_bytes,bytes) and len(handoff_bytes)<=65536,'HANDOFF_SIZE')
+        require(hashlib.sha256(handoff_bytes).hexdigest()==expected_handoff_sha,'HANDOFF_HASH_MISMATCH')
+        h=json.loads(handoff_bytes)
+        require(h['schema']=='GOVERNOR_PAIR_REVIEW_V1' and h['runner']=='RUN-CHROME-GOV-001' and h['scope']=='OBSERVE_ONLY_NO_DISPATCH','HANDOFF_SCOPE')
+        require(h['reportId']!=h['inventoryId'] and all(isinstance(h[k],str) and h[k] for k in ('reportId','inventoryId','runId')),'HANDOFF_ID')
+        require(h['policyBlob']=='036f2e9802a9f5abe9ad17928bc70e393d6ec65e','POLICY_DRIFT')
+        v=validate(rb,ib,now,pins=h['hashes'])
+        require(v['status']=='PINNED_HISTORICAL_PAIR_VERIFIED','PAIR_'+v.get('reason','INVALID'))
+        require(v['generatedAt']==h['generatedAt'],'TIMESTAMP_MISMATCH')
+        require(v['freshnessWithin15m'],'STALE_PAIR')
+        new=datetime.datetime.fromisoformat(v['generatedAt'].replace('Z','+00:00'))
+        prev=datetime.datetime.fromisoformat(previous_generated_at.replace('Z','+00:00'))
+        require(new>prev,'REPLAY_OR_OUT_OF_ORDER')
+        r=json.loads(rb); m=r['managementAudit']
+        # Freeze exact approved review baseline separately from new payload content.
+        fingerprint=lambda rows,fields:hashlib.sha256(json.dumps(sorted(tuple(x[k] for k in fields) for x in rows),ensure_ascii=True,separators=(',',':')).encode()).hexdigest()
+        require(fingerprint(m['identities'],('service','id','profile','observedVersion','manifestSha256','role'))==IDENTITY_POLICY_SHA,'IDENTITY_POLICY_DRIFT')
+        require(fingerprint([{'service':x['service'],'features':tuple(x['features'])} for x in m['capabilities']],('service','features'))==CAPABILITY_POLICY_SHA,'CAPABILITY_POLICY_DRIFT')
+        return {**base,'status':'FRESH_REVIEW_PAIR_VERIFIED','runId':h['runId'],'fileIds':{'report':h['reportId'],'inventory':h['inventoryId']},'sourceHashes':h['hashes'],'generatedAt':v['generatedAt'],'count':v['count'],'baselineCount':v['baselineCount'],'capabilityGroups':v['capabilityGroups'],'featureCount':v['featureCount'],'nextCursorCandidate':v['generatedAt'],'manualEvidenceReadback':True}
+    except (KeyError,TypeError,ValueError,AttributeError,OverflowError) as exc:
+        return {**base,'status':'HOLD_PAIR','reason':str(exc)[:120]}
