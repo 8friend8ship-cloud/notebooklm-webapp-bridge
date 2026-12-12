@@ -75,10 +75,39 @@ function Sync-Once {
     Copy-Item -LiteralPath $ReportPath -Destination $ra -ErrorAction Stop
     Copy-Item -LiteralPath $InventoryPath -Destination $rb -ErrorAction Stop
     if((Get-FileHash -LiteralPath $ra -Algorithm SHA256 -ErrorAction Stop).Hash -ne $a -or (Get-FileHash -LiteralPath $rb -Algorithm SHA256 -ErrorAction Stop).Hash -ne $b -or (Get-FileHash -LiteralPath $ReportPath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $a -or (Get-FileHash -LiteralPath $InventoryPath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $b){throw 'SOURCE_CHANGED_OR_STAGE_HASH_MISMATCH'}
+    # Review candidate: immutable content-addressed pair; old fixed names remain legacy copies.
+    $pairHasher=[System.Security.Cryptography.SHA256]::Create()
+    try {$pairKey=([BitConverter]::ToString($pairHasher.ComputeHash([Text.Encoding]::UTF8.GetBytes(($a+':'+$b))))).Replace('-','').ToLowerInvariant()} finally {$pairHasher.Dispose()}
+    $generation=Join-Path $outDir ('pair-'+$pairKey)
+    if(!(Test-Path -LiteralPath $generation)){
+      [IO.Directory]::Move($stage,$generation)
+      $stage=$null
+    }
+    $ra=Join-Path $generation 'CHROME_EXTENSION_GOVERNOR_RESULT.json';$rb=Join-Path $generation 'CHROME_EXTENSION_INVENTORY.json'
+    if((Get-FileHash -LiteralPath $ra -Algorithm SHA256 -ErrorAction Stop).Hash -ne $a -or (Get-FileHash -LiteralPath $rb -Algorithm SHA256 -ErrorAction Stop).Hash -ne $b){throw 'IMMUTABLE_PAIR_HASH_MISMATCH'}
     $dstA=Join-Path $outDir 'CHROME_EXTENSION_GOVERNOR_RESULT.json';$dstB=Join-Path $outDir 'CHROME_EXTENSION_INVENTORY.json'
     Copy-Item -LiteralPath $ra -Destination $dstA -Force -ErrorAction Stop
     Copy-Item -LiteralPath $rb -Destination $dstB -Force -ErrorAction Stop
     if((Get-FileHash -LiteralPath $dstA -Algorithm SHA256 -ErrorAction Stop).Hash -ne $a -or (Get-FileHash -LiteralPath $dstB -Algorithm SHA256 -ErrorAction Stop).Hash -ne $b){throw 'DESTINATION_HASH_MISMATCH'}
+    # Publish the local pointer last. No claim of remote atomicity or cloud consumer ACK.
+    $pointer=Join-Path $outDir 'PAIR_REVIEW_CURRENT.json'
+    $pointerTmp=Join-Path $outDir ('.pair-pointer-'+[guid]::NewGuid().ToString('N')+'.tmp')
+    $pairRecord=[ordered]@{schema='GOVERNOR_LOCAL_PAIR_REVIEW_V1';pairKey=$pairKey;directory=('pair-'+$pairKey);reportSha256=$a;inventorySha256=$b;cloudVerified=$false;consumerAck=$false;dispatchEnabled=$false}
+    $pointerBackup=Join-Path $outDir ('.pair-pointer-backup-'+[guid]::NewGuid().ToString('N')+'.json')
+    $pointerVerified=$false
+    try {
+      [IO.File]::WriteAllText($pointerTmp,($pairRecord|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
+      if([IO.File]::Exists($pointer)){[IO.File]::Replace($pointerTmp,$pointer,$pointerBackup)}else{[IO.File]::Move($pointerTmp,$pointer)}
+      $readback=Get-Content -LiteralPath $pointer -Raw -Encoding UTF8 -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop
+      if($readback.pairKey -cne $pairKey -or $readback.reportSha256 -cne $a -or $readback.inventorySha256 -cne $b){throw 'POINTER_READBACK_MISMATCH'}
+      $state.pairKey=$pairKey;$state.localPairPointer=$pointer;$state.legacyFixedNamesAuthoritative=$false
+      $pointerVerified=$true
+    } finally {
+      if([IO.File]::Exists($pointerTmp)){[IO.File]::Delete($pointerTmp)}
+      if([IO.File]::Exists($pointerBackup)){
+        if($pointerVerified){[IO.File]::Delete($pointerBackup)}else{$state.pointerRecoveryBackup=$pointerBackup}
+      }
+    }
     $state.ok=$true;$state.status='LOCAL_COPY_VERIFIED_CLOUD_PENDING';$state.localCopyVerified=$true;$state.outDir=$outDir;$state.reportSha256=$a;$state.inventorySha256=$b
   } catch {$state.ok=$false;$state.localCopyVerified=$false;$state.status='HOLD_LOCAL_COPY_FAILED';$state.error=$_.Exception.Message}
   finally {if($stage -and (Test-Path -LiteralPath $stage)){Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue}}

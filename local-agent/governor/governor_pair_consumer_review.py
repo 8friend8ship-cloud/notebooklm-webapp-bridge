@@ -62,3 +62,30 @@ def validate_next(rb, ib, now, handoff_bytes, expected_handoff_sha, previous_gen
         return {**base,'status':'FRESH_REVIEW_PAIR_VERIFIED','runId':h['runId'],'fileIds':{'report':h['reportId'],'inventory':h['inventoryId']},'sourceHashes':h['hashes'],'generatedAt':v['generatedAt'],'count':v['count'],'baselineCount':v['baselineCount'],'capabilityGroups':v['capabilityGroups'],'featureCount':v['featureCount'],'nextCursorCandidate':v['generatedAt'],'manualEvidenceReadback':True}
     except (KeyError,TypeError,ValueError,AttributeError,OverflowError) as exc:
         return {**base,'status':'HOLD_PAIR','reason':str(exc)[:120]}
+
+# Local pointer review only: pointer hashes do not establish independent authority.
+def validate_local_pair_pointer(root, now):
+    import re
+    base={**BASE,"record":"GOVERNOR_LOCAL_PAIR_POINTER_REVIEW_V1","cursorAdvanceAllowed":False,"cloudVerified":False,"consumerAck":False}
+    try:
+        root=pathlib.Path(root).resolve();pointer=root/"PAIR_REVIEW_CURRENT.json"
+        require(pointer.resolve().parent==root,"POINTER_PATH")
+        require(pointer.stat().st_size<=65536,"POINTER_SIZE")
+        pb=pointer.read_bytes();h=json.loads(pb)
+        require(h["schema"]=="GOVERNOR_LOCAL_PAIR_REVIEW_V1","POINTER_SCHEMA")
+        require(all(h[k] is False for k in ("cloudVerified","consumerAck","dispatchEnabled")),"POINTER_AUTH_FLAG")
+        a,b=h["reportSha256"],h["inventorySha256"]
+        require(all(isinstance(x,str) and re.fullmatch(r"[0-9A-F]{64}",x) for x in (a,b)),"HASH_FORMAT")
+        key=hashlib.sha256((a+":"+b).encode()).hexdigest()
+        require(h["pairKey"]==key and h["directory"]=="pair-"+key,"PAIR_KEY_MISMATCH")
+        d=root/("pair-"+key);require(d.resolve().parent==root and d.resolve()==d,"PAIR_DIRECTORY")
+        paths=[d/"CHROME_EXTENSION_GOVERNOR_RESULT.json",d/"CHROME_EXTENSION_INVENTORY.json"]
+        require(all(p.resolve()==p and p.stat().st_size<=2000000 for p in paths),"PAIR_FILE_PATH_OR_SIZE")
+        rb,ib=[p.read_bytes() for p in paths]
+        v=validate(rb,ib,now,pins={"report":a.lower(),"inventory":b.lower()})
+        require(v["status"]=="PINNED_HISTORICAL_PAIR_VERIFIED","PAIR_"+v.get("reason","INVALID"))
+        require(pointer.read_bytes()==pb,"POINTER_CHANGED")
+        require(all(hashlib.sha256(p.read_bytes()).hexdigest()==x.lower() for p,x in zip(paths,(a,b))),"PAIR_CHANGED")
+        return {**base,"status":"LOCAL_PAIR_CONSISTENCY_VERIFIED_ONLY","pairKey":key,"count":v["count"],"freshnessWithin15m":v["freshnessWithin15m"],"generatedAt":v["generatedAt"],"independentAuthorityVerified":False}
+    except (OSError,ValueError,KeyError,TypeError,AttributeError,OverflowError):
+        return {**base,"status":"HOLD_LOCAL_PAIR"}
