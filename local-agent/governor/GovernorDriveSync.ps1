@@ -1,4 +1,4 @@
-param(
+﻿param(
   [switch]$Loop,
   [int]$PollSeconds = 900,
   [string]$ReportPath = "$env:LOCALAPPDATA\HomeDesignAutomationV7\ChromeGovernor\state.json",
@@ -17,7 +17,8 @@ function Find-CentralFolder {
   }
 
   # Google Drive for Desktop commonly exposes a virtual drive letter that is not always returned as a normal PSDrive.
-  foreach($letter in 'D'..'Z'){
+  foreach($letterCode in (68..90)){
+    $letter=[char]$letterCode
     foreach($candidate in @(
       "$letter`:\My Drive\$TargetName",
       "$letter`:\내 드라이브\$TargetName",
@@ -58,7 +59,10 @@ function Sync-Once {
     $a=(Get-FileHash -LiteralPath $ReportPath -Algorithm SHA256 -ErrorAction Stop).Hash
     $b=(Get-FileHash -LiteralPath $InventoryPath -Algorithm SHA256 -ErrorAction Stop).Hash
     $report=Get-Content -LiteralPath $ReportPath -Raw -Encoding UTF8 -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop
-    $inventory=@(Get-Content -LiteralPath $InventoryPath -Raw -Encoding UTF8 -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop)
+    $inventoryRaw=Get-Content -LiteralPath $InventoryPath -Raw -Encoding UTF8 -ErrorAction Stop
+    if(!$inventoryRaw.TrimStart().StartsWith('[')){throw 'SOURCE_INVENTORY_NOT_ARRAY'}
+    $inventoryParsed=ConvertFrom-Json -InputObject $inventoryRaw -ErrorAction Stop
+    $inventory=@($inventoryParsed)
     if($null -eq $report.summary.total -or $report.summary.total -ne $inventory.Count -or @($report.extensions).Count -ne $inventory.Count){throw 'SOURCE_PAIR_COUNT_MISMATCH'}
     $rk=@($report.extensions|ForEach-Object { @([string]$_.profile,[string]$_.id,[string]$_.installedVersion) -join '|' }|Sort-Object)
     $ik=@($inventory|ForEach-Object { @([string]$_.profile,[string]$_.id,[string]$_.version) -join '|' }|Sort-Object)
