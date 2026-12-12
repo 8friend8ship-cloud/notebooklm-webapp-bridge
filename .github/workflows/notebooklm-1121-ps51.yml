@@ -20,9 +20,9 @@ jobs:
           $anchor="[void](Send `$w ([ref]`$q) 'Runtime.enable' @{});[void](Send `$w ([ref]`$q) 'Page.bringToFront' @{})"
           if(-not$src.Contains($anchor)){throw 'MISSING_STUDIO_ANCHOR'}
           $insert=@'
-;[void](Eval $w ([ref]$q) "(() => {for(const e of [...document.querySelectorAll('[role=tab]')]){const s=String(e.innerText||e.textContent||'').trim().toLowerCase();if(s==='studio'||s.includes('\uC2A4\uD29C\uB514\uC624')){e.click();return true}}return false})()")
-  Start-Sleep -Milliseconds 1000
-'@
+          ;[void](Eval $w ([ref]$q) "(() => {for(const e of [...document.querySelectorAll('[role=tab]')]){const s=String(e.innerText||e.textContent||'').trim().toLowerCase();if(s==='studio'||s.includes('\uC2A4\uD29C\uB514\uC624')){e.click();return true}}return false})()")
+            Start-Sleep -Milliseconds 1000
+          '@
           $fixed=$src.Replace($anchor,$anchor+$insert)
           if($fixed-eq$src){throw 'STUDIO_PATCH_DID_NOT_APPLY'}
           foreach($want in @('RunNotebookLMDirectCDPDownloadSyncedV3.ps1','notebooklm_raw_download_capture.py','PYTHON_INDEPENDENT_VERIFY','DRIVE_COPY_PRIMARY','Get-FileHash','expected-media audio')){if(-not$fixed.Contains($want)){throw ('MISSING '+$want)}}
