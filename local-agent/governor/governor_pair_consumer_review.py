@@ -7,7 +7,7 @@ BASE={'record':RECORD,'dispatchAllowed':False,'productionPromotion':False,'autom
 def require(ok,reason):
     if not ok: raise ValueError(reason)
 def key(x,v):return x['profile'],x['id'],x[v]
-def validate(rb,ib,now,*,pins=PINS):
+def validate(rb,ib,now,*,pins=PINS,_allow_gemini_review=False):
     try:
         for name,b in [('report',rb),('inventory',ib)]:
             require(isinstance(b,bytes) and len(b)<=2_000_000,'SIZE_OR_TYPE')
@@ -18,6 +18,7 @@ def validate(rb,ib,now,*,pins=PINS):
         require(len({(x['profile'],x['id']) for x in i})==len(i),'DUPLICATE_PROFILE_ID')
         require(collections.Counter(key(x,'version') for x in i)==collections.Counter(key(x,'installedVersion') for x in e),'IDENTITY_MISMATCH')
         m=r['managementAudit']; require(m['dispatchEnabled'] is False,'DISPATCH_FLAG')
+        require('reviewBindings' not in m or _allow_gemini_review,'REVIEW_SCHEMA_REQUIRES_SEPARATE_VALIDATOR')
         ids=m['identities'];caps=m['capabilities'];require(len(ids)==8 and len({x['service'] for x in ids})==8,'MANAGEMENT_SCOPE')
         lookup={(x['profile'],x['id']):x for x in i}
         for x in ids:
@@ -89,3 +90,36 @@ def validate_local_pair_pointer(root, now):
         return {**base,"status":"LOCAL_PAIR_CONSISTENCY_VERIFIED_ONLY","pairKey":key,"count":v["count"],"freshnessWithin15m":v["freshnessWithin15m"],"generatedAt":v["generatedAt"],"independentAuthorityVerified":False}
     except (OSError,ValueError,KeyError,TypeError,AttributeError,OverflowError):
         return {**base,"status":"HOLD_LOCAL_PAIR"}
+
+# Completed local Gemini review pairs are separate from historical Drive handoffs.
+# The exact report and inventory hashes are pinned to the verified PR42 revision.
+GEMINI_REVIEW_POLICY_BLOB='822d789ae15e768a762e9a596eed014548d2bc2a'
+GEMINI_REVIEW_PAIRS={
+    1:{'report':'e8d1059c28dd263d8dcf783f61ee116603853773b4a4ba0fa51eb3dddc2c8ae7','inventory':'701751c8d27c08b5837fda902cd74b959c6e745136c2156ecd47630fffccc4d4'},
+    2:{'report':'47be6e505b35dfdbccaf853a63ea4645b93ea2929b7604566a6523133fcfa89d','inventory':'701751c8d27c08b5837fda902cd74b959c6e745136c2156ecd47630fffccc4d4'}}
+def _check_gemini_review_binding(r,i):
+    m=r['managementAudit']
+    b=m['reviewBindings']
+    require(isinstance(b,list) and len(b)==1,'REVIEW_BINDING_COUNT')
+    x=b[0]
+    require((x['service'],x['id'],x['profile'],x['scope'],x['status'],x['historicalEvidence'])==('GEMINI_WEB','amiblihgjeadigeodljlhokamblfiidj','HOMEDESIGN_CFT/Default','REVIEW_ONLY_NO_DISPATCH','REVIEW_FILE_BINDING_MATCH','COMPLETED_TEST_EXTENSION_ACK_46dc19d66f90'),'REVIEW_BINDING_IDENTITY')
+    require(all(x[k] is False for k in ('dispatchEnabled','runtimeVerified','productionPromotion','deleteAllowed')),'REVIEW_BINDING_AUTH_FLAG')
+    matches=[a for a in i if (a['id'],a['profile'])==(x['id'],x['profile'])]
+    require(len(matches)==1,'REVIEW_INVENTORY_IDENTITY')
+    a=matches[0]
+    require(a['fileIntegrityOk'] is True and a['unpacked'] is True and a['manifestVersion']==3 and a['version']=='1.0.2' and a['manifestSha256']=='8A55E18303C68CF64ABB0C147B759BF94E53E2A15509445D46C0F76D8A20C1C8','REVIEW_INVENTORY_MANIFEST')
+    require(isinstance(a['path'],str) and a['path'].replace('\\','/').lower().endswith('/homedesignautomationv7/verify/google_ai_bridge_contract_20261212_candidate/extension_review'),'REVIEW_INVENTORY_PATH')
+    fp=lambda rows,fields:hashlib.sha256(json.dumps(sorted(tuple(x[k] for k in fields) for x in rows),ensure_ascii=True,separators=(',',':')).encode()).hexdigest()
+    require(fp(m['identities'],('service','id','profile','observedVersion','manifestSha256','role'))==IDENTITY_POLICY_SHA,'IDENTITY_POLICY_DRIFT')
+    require(fp([{'service':x['service'],'features':tuple(x['features'])} for x in m['capabilities']],('service','features'))==CAPABILITY_POLICY_SHA,'CAPABILITY_POLICY_DRIFT')
+def validate_gemini_review_pair(rb,ib,now,run):
+    base={**BASE,'record':'GOVERNOR_GEMINI_LOCAL_REVIEW_PAIR_V1','cursorAdvanceAllowed':False,'cloudVerified':False,'consumerAck':False,'independentAuthorityVerified':False}
+    try:
+        require(type(run) is int and run in GEMINI_REVIEW_PAIRS,'UNKNOWN_REVIEW_RUN')
+        pins=GEMINI_REVIEW_PAIRS[run]
+        v=validate(rb,ib,now,pins=pins,_allow_gemini_review=True)
+        require(v['status']=='PINNED_HISTORICAL_PAIR_VERIFIED','PAIR_'+v.get('reason','INVALID'))
+        _check_gemini_review_binding(json.loads(rb),json.loads(ib))
+        return {**base,'status':'PINNED_LOCAL_GEMINI_REVIEW_PAIR_VERIFIED','policyBlob':GEMINI_REVIEW_POLICY_BLOB,'run':run,'sourceHashes':dict(pins),'count':v['count'],'baselineCount':v['baselineCount'],'featureCount':v['featureCount'],'generatedAt':v['generatedAt'],'freshnessWithin15m':v['freshnessWithin15m'],'reviewBindingCount':1,'manualEvidenceReadback':True}
+    except (OSError,ValueError,KeyError,TypeError,AttributeError,OverflowError):
+        return {**base,'status':'HOLD_GEMINI_REVIEW_PAIR'}
