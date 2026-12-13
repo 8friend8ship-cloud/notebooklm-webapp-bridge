@@ -80,7 +80,7 @@
     "Save to Google Drive"
   ],
   "observeOnlyNames": [
-    "UniConverter 다운로드 확장 프로그램",
+    "UniConverter \ub2e4\uc6b4\ub85c\ub4dc \ud655\uc7a5 \ud504\ub85c\uadf8\ub7a8",
     "ChatGPT"
   ],
   "managementAudit": {
@@ -257,6 +257,20 @@
       "NOTEBOOKLM_INACTIVE",
       "FLOW_EXTENSION_ONLY",
       "NO_NATIVE_GLIC_REPLACEMENT"
+    ],
+    "reviewBindings": [
+      {
+        "service": "GEMINI_WEB",
+        "id": "amiblihgjeadigeodljlhokamblfiidj",
+        "profile": "HOMEDESIGN_CFT/Default",
+        "version": "1.0.2",
+        "manifestSha256": "8A55E18303C68CF64ABB0C147B759BF94E53E2A15509445D46C0F76D8A20C1C8",
+        "pathSuffix": "/HomeDesignAutomationV7/verify/google_ai_bridge_contract_20261212_candidate/extension_review",
+        "workerSha256": "f3dd87c07392a134471b47020c0522eda94963c34d11f7dda60d097fdef281eb",
+        "contentSha256": "7b062a76a2020247f2ffc8066d2660ee9561ba6a14372e30d017a6e4575f8707",
+        "historicalEvidence": "COMPLETED_TEST_EXTENSION_ACK_46dc19d66f90",
+        "scope": "REVIEW_ONLY_NO_DISPATCH"
+      }
     ]
   }
 }

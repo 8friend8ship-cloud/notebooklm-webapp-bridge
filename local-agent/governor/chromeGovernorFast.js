@@ -105,7 +105,20 @@ function auditManagement(inventory, policy) {
     }
     return {service:rule.service,id:rule.id,profile:rule.profile,role:rule.role,status,observedVersion:item?.version??null,manifestSha256:item?.manifestSha256??null,dependency:rule.dependency??null,runtimeVerified:false,dispatchEnabled:false};
   });
-  return {status:'READ_ONLY_AUDIT',dispatchEnabled:false,identities,capabilities:(config.capabilityGroups??[]).map(g=>({service:g.service,features:g.features,binding:g.binding,gate:g.gate,runtimeVerified:false,dispatchEnabled:false})),runtimeGates:config.runtimeGates??[],preserve:config.preserve??[]};
+  const reviewBindings=(config.reviewBindings??[]).map(rule=>{
+    const base={service:rule.service,id:rule.id,profile:rule.profile,scope:'REVIEW_ONLY_NO_DISPATCH',dispatchEnabled:false,runtimeVerified:false,productionPromotion:false,deleteAllowed:false};
+    if(rule.scope!=='REVIEW_ONLY_NO_DISPATCH')return {...base,status:'HOLD_REVIEW_SCOPE'};
+    const matches=inventory.filter(x=>x.id===rule.id&&x.profile===rule.profile);
+    if(matches.length!==1)return {...base,status:'HOLD_REVIEW_ID_PROFILE'};
+    const x=matches[0];
+    if(!x.fileIntegrityOk||!x.unpacked||x.manifestVersion!==3||x.version!==rule.version||x.manifestSha256!==rule.manifestSha256||!String(x.path).replace(/\\/g,'/').toLowerCase().endsWith(rule.pathSuffix.toLowerCase()))return {...base,status:'HOLD_REVIEW_MANIFEST_OR_PATH'};
+    try{
+      const hash=name=>crypto.createHash('sha256').update(fs.readFileSync(path.join(x.path,name))).digest('hex');
+      if(hash('service-worker.js')!==rule.workerSha256||hash('content/gemini.js')!==rule.contentSha256)return {...base,status:'HOLD_REVIEW_SOURCE_DRIFT'};
+    }catch{return {...base,status:'HOLD_REVIEW_SOURCE_READ'};}
+    return {...base,status:'REVIEW_FILE_BINDING_MATCH',historicalEvidence:rule.historicalEvidence};
+  });
+  return {status:'READ_ONLY_AUDIT',dispatchEnabled:false,identities,reviewBindings,capabilities:(config.capabilityGroups??[]).map(g=>({service:g.service,features:g.features,binding:g.binding,gate:g.gate,runtimeVerified:false,dispatchEnabled:false})),runtimeGates:config.runtimeGates??[],preserve:config.preserve??[]};
 }
 
 function auditLegacyReconciliation(inventory, extensions, groups, managementAudit) {
