@@ -25,34 +25,42 @@ function manifestItem(profile, id, root, unpacked, source) {
     path: root, unpacked: !!unpacked, source, fileIntegrityOk: errors.length === 0, fileErrors: errors
   };
 }
-function resolveSettingPath(profileRoot, settingPath) {
-  const raw = String(settingPath || '');
-  if (!raw) return '';
-  if (path.isAbsolute(raw)) return raw;
-  return path.resolve(profileRoot, raw);
-}
 function scanProfile(label, profileRoot) {
-  const out = [], seen = new Set();
-  if (!exists(profileRoot)) return out;
+  const out = [], seen = new Set(); if (!exists(profileRoot)) return out;
   const extRoot = path.join(profileRoot, 'Extensions');
-  for (const id of dirs(extRoot)) {
-    const versions = dirs(path.join(extRoot, id)).sort((a,b) => b.localeCompare(a, undefined, { numeric: true, sensitivity: 'base' }));
-    if (!versions.length) continue;
-    const root = path.join(extRoot, id, versions[0]);
-    const item = manifestItem(label, id, root, false, 'PROFILE_EXTENSIONS_DIR');
-    if (item) { out.push(item); seen.add(id); }
-  }
+  const registered = new Map();
   for (const prefName of ['Preferences', 'Secure Preferences']) {
-    const pref = readJson(path.join(profileRoot, prefName));
-    const settings = pref?.extensions?.settings;
+    const settings = readJson(path.join(profileRoot, prefName))?.extensions?.settings;
     if (!settings || typeof settings !== 'object') continue;
     for (const [id, setting] of Object.entries(settings)) {
-      if (seen.has(id) || !setting || !setting.path) continue;
-      const root = resolveSettingPath(profileRoot, setting.path);
-      if (!exists(path.join(root, 'manifest.json'))) continue;
-      const item = manifestItem(label, id, root, true, prefName);
-      if (item) { out.push(item); seen.add(id); }
+      if (!setting?.path || typeof setting.path !== 'string') continue;
+      const list = registered.get(id) || [];
+      const raw=setting.path;
+      const paths=path.isAbsolute(raw)?[path.resolve(raw)]:[path.resolve(extRoot,raw),path.resolve(profileRoot,raw)];
+      const roots=[...new Map(paths.filter(x=>exists(path.join(x,'manifest.json'))).map(x=>[normalize(x),x])).values()];
+      list.push({roots,prefName}); registered.set(id,list);
     }
+  }
+  for (const [id, entries] of registered) {
+    const roots=[...new Map(entries.flatMap(x=>x.roots).map(x=>[normalize(x),x])).values()];
+    seen.add(id);
+    if(roots.length!==1||entries.some(x=>x.roots.length!==1)){
+      const reason=roots.length>1?'HOLD_REGISTERED_PATH_CONFLICT':'HOLD_REGISTERED_PATH_MISSING_OR_AMBIGUOUS';
+      out.push({profile:label,id,name:'',version:'',path:'',unpacked:false,source:reason,registrationStatus:reason,fileIntegrityOk:false,fileErrors:[reason]});
+      continue;
+    }
+    const root=roots[0],packedRoot=normalize(path.join(extRoot,id));
+    const unpacked=!(normalize(root).startsWith(packedRoot+path.sep));
+    const item=manifestItem(label,id,root,unpacked,entries[0].prefName);
+    if(item)out.push({...item,registrationStatus:'REGISTERED_PATH_MATCH_RUNTIME_UNVERIFIED'});
+    else out.push({profile:label,id,name:'',version:'',path:'',unpacked:false,source:'HOLD_REGISTERED_MANIFEST',registrationStatus:'HOLD_REGISTERED_MANIFEST',fileIntegrityOk:false,fileErrors:['HOLD_REGISTERED_MANIFEST']});
+  }
+  for (const id of dirs(extRoot)) {
+    if(seen.has(id))continue;
+    const versions=dirs(path.join(extRoot,id)).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true,sensitivity:'base'}));
+    if(!versions.length)continue;
+    const item=manifestItem(label,id,path.join(extRoot,id,versions[0]),false,'PROFILE_EXTENSIONS_DIR');
+    if(item)out.push({...item,registrationStatus:'DISK_ONLY_REGISTRATION_UNVERIFIED'});
   }
   return out;
 }
