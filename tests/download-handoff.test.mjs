@@ -52,7 +52,14 @@ test('FileSystemWatcher route is fallback-only and waits synchronously for a sta
   assert.match(watcherPs, /SYNCHRONOUS_WAIT_FOR_CHANGED/);
   assert.match(watcherPs, /Wait-StableFile/);
   assert.match(watcherPs, /\.crdownload/);
-  assert.match(watcherPs, /Copy-Item/);
+  assert.match(watcherPs, /\[IO\.File\]::Copy\(\$stable\.FullName,\$dest,\$false\)/);
+  assert.match(watcherPs, /HOLD_CAPTURE_DESTINATION_CONFLICT/);
+  assert.match(watcherPs, /HOLD_CAPTURE_COPY_HASH_MISMATCH/);
+  assert.match(watcherPs, /\$destHash -ne \$sourceHash/);
+  assert.match(watcherPs, /\$sourceAfterHash -ne \$sourceHash/);
+  assert.match(watcherPs, /Get-FileHash[^\r\n]*-Algorithm SHA256/);
+  assert.match(watcherPs, /EXISTING_IDENTICAL/);
+  assert.doesNotMatch(watcherPs, /Copy-Item[^\r\n]*-Force/);
   assert.doesNotMatch(watcherPs, /Register-ObjectEvent/);
   assert.doesNotMatch(watcherPs, /Move-Item/);
 });
