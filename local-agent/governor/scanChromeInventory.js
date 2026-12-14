@@ -25,6 +25,7 @@ function manifestItem(profile, id, root, unpacked, source) {
     path: root, unpacked: !!unpacked, source, fileIntegrityOk: errors.length === 0, fileErrors: errors
   };
 }
+const browserComponentObservations=[];
 function scanProfile(label, profileRoot) {
   const out = [], seen = new Set(); if (!exists(profileRoot)) return out;
   const extRoot = path.join(profileRoot, 'Extensions');
@@ -38,12 +39,23 @@ function scanProfile(label, profileRoot) {
       const raw=setting.path;
       const paths=path.isAbsolute(raw)?[path.resolve(raw)]:[path.resolve(extRoot,raw),path.resolve(profileRoot,raw)];
       const roots=[...new Map(paths.filter(x=>exists(path.join(x,'manifest.json'))).map(x=>[normalize(x),x])).values()];
-      list.push({roots,prefName}); registered.set(id,list);
+      list.push({roots,prefName,location:setting.location,registeredName:String(setting.manifest?.name||""),registeredVersion:String(setting.manifest?.version||"")}); registered.set(id,list);
     }
   }
   for (const [id, entries] of registered) {
     const roots=[...new Map(entries.flatMap(x=>x.roots).map(x=>[normalize(x),x])).values()];
     seen.add(id);
+    // Chrome manifest location 5 is a browser component, not a managed extension target.
+    // Preserve the observed registration separately; do not infer current activity or file integrity.
+    if(entries.every(x=>x.location===5)){
+      browserComponentObservations.push({profile:label,id,status:'BROWSER_COMPONENT_OBSERVE_ONLY',registeredVersions:[...new Set(entries.map(x=>x.registeredVersion))],registeredNames:[...new Set(entries.map(x=>x.registeredName))],runtimeVerified:false,mutationAllowed:false});
+      continue;
+    }
+    if(entries.some(x=>x.location===5)){
+      const reason='HOLD_COMPONENT_LOCATION_CONFLICT';
+      out.push({profile:label,id,name:'',version:'',path:'',unpacked:false,source:reason,registrationStatus:reason,fileIntegrityOk:false,fileErrors:[reason]});
+      continue;
+    }
     if(roots.length!==1||entries.some(x=>x.roots.length!==1)){
       const reason=roots.length>1?'HOLD_REGISTERED_PATH_CONFLICT':'HOLD_REGISTERED_PATH_MISSING_OR_AMBIGUOUS';
       out.push({profile:label,id,name:'',version:'',path:'',unpacked:false,source:reason,registrationStatus:reason,fileIntegrityOk:false,fileErrors:[reason]});
@@ -88,4 +100,4 @@ const tmp = `${output}.tmp`;
 fs.mkdirSync(path.dirname(output), { recursive: true });
 fs.writeFileSync(tmp, JSON.stringify(inventory, null, 2), 'utf8');
 fs.renameSync(tmp, output);
-console.log(JSON.stringify({ ok: true, count: inventory.length, output }));
+console.log(JSON.stringify({ ok: true, count: inventory.length, output, browserComponentsObserved:browserComponentObservations.length, browserComponentObservations }));

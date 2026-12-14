@@ -16,6 +16,7 @@ function manifestItem(profile, id, root, unpacked, source) {
   for (const spec of Array.isArray(manifest.content_scripts) ? manifest.content_scripts : []) for (const js of Array.isArray(spec?.js) ? spec.js : []) if (js && !exists(path.join(root, js))) errors.push(`missing content_script: ${js}`);
   return { profile, id, name: String(manifest.name || ''), version: String(manifest.version || ''), path: root, unpacked: !!unpacked, source, manifestVersion: manifest.manifest_version, manifestSha256, fileIntegrityOk: errors.length === 0, fileErrors: errors };
 }
+const browserComponentObservations=[];
 function scanProfile(label, profileRoot) {
   const out = [], seen = new Set(); if (!exists(profileRoot)) return out;
   const extRoot = path.join(profileRoot, 'Extensions');
@@ -29,12 +30,23 @@ function scanProfile(label, profileRoot) {
       const raw=setting.path;
       const paths=path.isAbsolute(raw)?[path.resolve(raw)]:[path.resolve(extRoot,raw),path.resolve(profileRoot,raw)];
       const roots=[...new Map(paths.filter(x=>exists(path.join(x,'manifest.json'))).map(x=>[normalize(x),x])).values()];
-      list.push({roots,prefName}); registered.set(id,list);
+      list.push({roots,prefName,location:setting.location,registeredName:String(setting.manifest?.name||""),registeredVersion:String(setting.manifest?.version||"")}); registered.set(id,list);
     }
   }
   for (const [id, entries] of registered) {
     const roots=[...new Map(entries.flatMap(x=>x.roots).map(x=>[normalize(x),x])).values()];
     seen.add(id);
+    // Chrome manifest location 5 is a browser component, not a managed extension target.
+    // Preserve the observed registration separately; do not infer current activity or file integrity.
+    if(entries.every(x=>x.location===5)){
+      browserComponentObservations.push({profile:label,id,status:'BROWSER_COMPONENT_OBSERVE_ONLY',registeredVersions:[...new Set(entries.map(x=>x.registeredVersion))],registeredNames:[...new Set(entries.map(x=>x.registeredName))],runtimeVerified:false,mutationAllowed:false});
+      continue;
+    }
+    if(entries.some(x=>x.location===5)){
+      const reason='HOLD_COMPONENT_LOCATION_CONFLICT';
+      out.push({profile:label,id,name:'',version:'',path:'',unpacked:false,source:reason,registrationStatus:reason,fileIntegrityOk:false,fileErrors:[reason]});
+      continue;
+    }
     if(roots.length!==1||entries.some(x=>x.roots.length!==1)){
       const reason=roots.length>1?'HOLD_REGISTERED_PATH_CONFLICT':'HOLD_REGISTERED_PATH_MISSING_OR_AMBIGUOUS';
       out.push({profile:label,id,name:'',version:'',path:'',unpacked:false,source:reason,registrationStatus:reason,fileIntegrityOk:false,fileErrors:[reason]});
@@ -180,5 +192,6 @@ try {
   managementAudit.reconciliation=auditLegacyReconciliation(inventory,extensions,dups,managementAudit);
   const managedProblems=extensions.filter(x=>x.classification==='CENTRAL_MANAGED'&&!['CHECK_OK','OWNED_BY_LOCAL_AGENT'].includes(x.action));
   const report={ ok:true, version:'CHROME_EXTENSION_GOVERNOR_NODE_FAST_V4_20260824', mode:'AGENT_5MIN_NODE_DIRECT', generatedAt:new Date().toISOString(), scanEngine:'NODE_DIRECT', scanError:'', policyUpdatedAt:String(policy.updatedAt||''), notebookLocalAgent:{agentVersion:agent.agentVersion??null,installedVersion:agent.extensionVersion??null,hostVersion:agent.commandHostVersion??null,hostHealthy:agent.hostHealthy??null,targetBridgeVersion:release.version??null}, summary:{total:extensions.length,centralManaged:extensions.filter(x=>x.classification==='CENTRAL_MANAGED').length,securityHold:extensions.filter(x=>x.classification==='SECURITY_HOLD').length,unpackedUnregistered:extensions.filter(x=>x.classification==='UNPACKED_UNREGISTERED_HOLD').length,duplicates:dups.length,managedProblems:managedProblems.length}, extensions, duplicates:dups, managementAudit, policy:{noDelete:true,noCredentialRead:true,noNewOAuth:true,noNormalChromeRestart:true} };
+  report.browserComponentObservations=browserComponentObservations; report.summary.browserComponentsObserved=browserComponentObservations.length;
   atomicJson(inventoryPath,inventory); atomicJson(reportPath,report); console.log(JSON.stringify({ok:true,scanEngine:'NODE_DIRECT',count:inventory.length,summary:report.summary,reportPath,inventoryPath}));
 } catch (e) { console.error(String(e?.stack||e)); process.exit(2); }
