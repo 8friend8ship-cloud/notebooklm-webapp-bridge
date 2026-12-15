@@ -1,7 +1,7 @@
 param()
 $ErrorActionPreference='Continue'
 $ProgressPreference='SilentlyContinue'
-$Version='REMOTE_DC_DATA_PLANE_GUARD_V11_CANONICAL_PYTHON_20261013'
+$Version='REMOTE_DC_DATA_PLANE_GUARD_V12_SINGLE_OWNER_REVIEW_20261215'
 $Repo='8friend8ship-cloud/notebooklm-webapp-bridge'
 $Base=Join-Path $env:LOCALAPPDATA 'HomeDesignAutomationV7'
 $Root=Join-Path $Base 'LocalAgent'
@@ -18,9 +18,6 @@ function SaveReceipt($o){try{$j=$o|ConvertTo-Json -Depth 20;$j|Set-Content -Lite
 function GetAll{try{@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)}catch{@()}}
 function GetRemote([array]$all){$esc=[regex]::Escape($DcCache);@($all|Where-Object{$cmd=[string]$_.CommandLine;([string]$_.Name)-match'(?i)^node(?:\.exe)?$'-and$cmd-and$cmd-match'(?i)desktop-commander'-and$cmd-match'(?i)(?:^|\s)remote(?:\s|$)'-and$cmd-match$esc})}
 function TcpCount([array]$p){$ids=@($p|ForEach-Object{[int]$_.ProcessId});if($ids.Count-eq0){return 0};try{[int](@(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue|Where-Object{$ids-contains[int]$_.OwningProcess}).Count)}catch{0}}
-function StopExact([array]$p){$ids=@();foreach($x in $p){try{$id=[int]$x.ProcessId;if($id-gt0){& taskkill.exe /PID $id /T /F 2>$null|Out-Null;if($LASTEXITCODE-eq0){$ids+=$id}}}catch{}};@($ids)}
-function WarmCache([string]$Package){$old=$env:npm_config_cache;try{$env:npm_config_cache=$DcCache;$out=@(& npm.cmd exec --yes --package=$Package -- node -e "console.log('DC_CACHE_READY_STABLE_HOLD')" 2>&1);$rc=$LASTEXITCODE;[pscustomobject]@{ok=($rc-eq0);exitCode=[int]$rc;output=($out-join"`n")}}catch{[pscustomobject]@{ok=$false;exitCode=1;output=$_.Exception.Message}}finally{$env:npm_config_cache=$old}}
-function StartRemote([string]$Package){$old=$env:npm_config_cache;try{$env:npm_config_cache=$DcCache;$args=@('--yes',$Package,'remote','--persist-session');$p=Start-Process -FilePath 'npx.cmd' -ArgumentList $args -WindowStyle Hidden -RedirectStandardOutput $OutLog -RedirectStandardError $ErrLog -PassThru;Start-Sleep -Seconds 7;[pscustomobject]@{ok=$true;launcherPid=[int]$p.Id}}catch{[pscustomobject]@{ok=$false;launcherPid=0;error=$_.Exception.Message}}finally{$env:npm_config_cache=$old}}
 function FetchControl{
   try{
     $headers=@{'User-Agent'='HomeDesign-RemoteGuard-V7';'Accept'='application/vnd.github+json';'Cache-Control'='no-cache'}
@@ -30,33 +27,6 @@ function FetchControl{
     $json=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(([string]$x.content-replace'\s','')))
     return ($json|ConvertFrom-Json)
   }catch{return $null}
-}
-function RunPythonControlWorker{
-  $o=[ordered]@{ok=$false;fetched=$false;ran=$false;exitCode=$null;error=''}
-  try{
-    $h=@{'User-Agent'='HomeDesign-RdcGuard-V9';'Accept'='application/vnd.github+json';'Cache-Control'='no-cache'}
-    $u='https://api.github.com/repos/'+$Repo+'/contents/local-agent/python/central_control_worker_v1.py?ref=main&cb='+[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    $x=Invoke-RestMethod -Uri $u -Headers $h -Method Get -TimeoutSec 15
-    if(-not$x.content){throw 'PY_WORKER_API_EMPTY'}
-    $b=[Convert]::FromBase64String(([string]$x.content-replace'\s',''))
-    $p=Join-Path $Root 'central_control_worker_v1.py'
-    [IO.File]::WriteAllBytes(($p+'.download'),$b);Move-Item ($p+'.download') $p -Force
-    $o.fetched=$true
-    $pyPath=''
-    foreach($candidate in @(
-      'C:\Users\User\AppData\Local\Python\pythoncore-3.14-64\python.exe',
-      'C:\Users\User\AppData\Local\Python\bin\python.exe',
-      'C:\Users\User\AppData\Local\Programs\Python\Python310\python.exe'
-    )){if(Test-Path -LiteralPath $candidate){$pyPath=$candidate;break}}
-    if(-not$pyPath){
-      $cmd=Get-Command python.exe -All -ErrorAction SilentlyContinue | Where-Object {$_.Source -and $_.Source -notlike '*\WindowsApps\*'} | Select-Object -First 1
-      if($cmd){$pyPath=$cmd.Source}
-    }
-    if(-not$pyPath){throw 'PYTHON_NOT_FOUND_OR_ONLY_WINDOWSAPP_ALIAS'}
-    & $pyPath $p | Out-Null
-    $o.exitCode=$LASTEXITCODE;$o.ran=$true;$o.ok=([int]$o.exitCode-eq0)
-  }catch{$o.error=$_.Exception.Message}
-  return [pscustomobject]$o
 }
 # PythonControl has one owner (its scheduled task / existing AutoResume lane).
 # Remote recovery is independent; never download or execute Python through this guard.
@@ -72,28 +42,15 @@ if($enabled-and$requestId-and-not$already-and-not$attempted-and-not$expired){
   try{
     if(-not$targetOk){throw 'TARGET_MISMATCH'}
     if(-not$packageOk){throw 'PACKAGE_MUTATION_BLOCKED_STABLE_HOLD'}
-    $warm=WarmCache $Package;$o.prewarmOk=[bool]$warm.ok;$o.prewarmExit=[int]$warm.exitCode
-    if(-not$warm.ok){throw ('PREWARM_FAILED:'+([string]$warm.output))}
-    $o.stopped=@(StopExact $before);Start-Sleep -Seconds 2
-    $launch=StartRemote $Package;$o.started=[bool]$launch.ok
-    if(-not$launch.ok){throw [string]$launch.error}
-    $after=GetRemote (GetAll);$o.remoteAfter=[int]$after.Count;$o.tcpAfter=[int](TcpCount $after)
-    $o.ok=($o.remoteAfter-gt0-and$o.tcpAfter-gt0)
+    # Existing recovery owner is AutoResume -> DesktopCommanderKeepAlive.
+    # Do not stop/start a healthy session or claim a runtime recovery ACK here.
+    $o.ok=$false
+    $o.error='HOLD_DELEGATE_TO_EXISTING_KEEPALIVE_OWNER'
+    $o['recoveryOwner']='HomeDesignAutomation-AutoResume/DesktopCommanderKeepAlive.ps1'
+    $o['runtimeConsumerAck']=$false
+    $o['requestPending']=$true
   }catch{$o.ok=$false;$o.error=$_.Exception.Message}
-  finally{
-    try{
-      $st=[ordered]@{
-        attemptedRequestId=$requestId
-        attemptedAt=(Get-Date).ToString('o')
-        attemptOk=[bool]$o.ok
-        completedRequestId=$(if($o.ok){$requestId}else{if($state){[string]$state.completedRequestId}else{''}})
-        completedAt=$(if($o.ok){(Get-Date).ToString('o')}else{if($state){[string]$state.completedAt}else{''}})
-        version=$Version
-        package=$Package
-      }
-      $st|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $StatePath -Encoding UTF8
-    }catch{}
-  }
+  # No attempt/completion state mutation by observer-only recovery intake.
 }elseif($enabled-and$attempted-and-not$already){
   $o.ok=$false;$o.error='REQUEST_ALREADY_ATTEMPTED_NEW_REQUEST_ID_REQUIRED'
 }elseif($enabled-and$expired){$o.ok=$false;$o.error='CONTROL_EXPIRED_FAIL_CLOSED'}
