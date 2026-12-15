@@ -80,7 +80,7 @@
     "Save to Google Drive"
   ],
   "observeOnlyNames": [
-    "UniConverter \ub2e4\uc6b4\ub85c\ub4dc \ud655\uc7a5 \ud504\ub85c\uadf8\ub7a8",
+    "UniConverter 다운로드 확장 프로그램",
     "ChatGPT"
   ],
   "managementAudit": {
@@ -238,6 +238,18 @@
         ],
         "binding": "EXISTING_RUN_FLOW_001_ONLY",
         "gate": "ACTUAL_MEDIA_AND_DRIVE_ACK"
+      },
+      {
+        "service": "EPIC_FAB_UE58",
+        "features": [
+          "reuse existing authorized Epic/Fab account and browser profile",
+          "reuse existing Epic Launcher window and UE 5.8.2 engine",
+          "resume exact existing Fab listing and verified project route",
+          "checkpoint task/node/route/source hash/result hash/actual ACK/FIRST_UNFINISHED",
+          "avoid repeated diagnostic and login prompts while session is valid"
+        ],
+        "binding": "EXISTING_APPROVED_CHROME_PROFILE_AND_NATIVE_EPIC_LAUNCHER_UE58_REVIEW_ONLY_NO_NEW_EXTENSION",
+        "gate": "LIVE_ACCOUNT_AND_TARGET_MATCH; EXISTING_SESSION_ONLY; SECURITY_PROMPT_USER_REVIEW; NO_CREDENTIAL_OR_TOKEN_READ; NO_AUTH_BYPASS; NO_AUTO_DOWNLOAD_INSTALL_OR_ENGINE_UPGRADE; ACTUAL_RESULT_ACK"
       }
     ],
     "runtimeGates": [
