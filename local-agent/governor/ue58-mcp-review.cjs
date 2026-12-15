@@ -28,4 +28,19 @@ function reviewReceipt(r,decision,receipt){
  try{if(!HASH.test(receipt.resultSha||'')||sha(canonical(receipt.result))!==receipt.resultSha)return {status:'HOLD_RESULT_HASH',promotion:false};}catch{return {status:'HOLD_RESULT_HASH',promotion:false}}
  return {status:'RECEIPT_MATCH_REVIEW_ONLY',promotion:false,requestKey:decision.requestKey};
 }
-module.exports={SCHEMA,TARGET,URL,canonical,sha,reviewRequest,reviewReceipt};
+// Evidence classifier for the existing single-heavy-owner resource governor.
+// Never grants an execution lease. Sampling alone cannot prove continuous idle.
+function reviewHeavyAdmission(observation,context){
+ const hold=reason=>({status:'HOLD',reason,launchPermitted:false,sharedOwnerLeaseVerified:false});
+ if(!observation||!context)return hold('MISSING_EVIDENCE');
+ if(observation.status!=='OBSERVED_HEAVY_PROCESS_IDLE_600S')return hold('OBSERVATION_NOT_COMPLETE');
+ if(observation.reason!=='TRACE_AND_SAMPLES_ONLY')return hold('OBSERVATION_SCOPE');
+ const start=Date.parse(observation.startUtc),end=Date.parse(observation.endUtc),now=Date.parse(context.nowUtc);
+ if(![start,end,now].every(Number.isFinite)||end-start<600000||now<end||now-end>15000)return hold('OBSERVATION_TIME');
+ if(!Number.isFinite(observation.elapsedSeconds)||observation.elapsedSeconds<600||!Number.isSafeInteger(observation.samples)||observation.samples<121||!Number.isFinite(observation.maxGapMs)||observation.maxGapMs<0||observation.maxGapMs>5000)return hold('OBSERVATION_COVERAGE');
+ if(context.project!==TARGET||context.engine!=='5.8.2'||context.currentHeavyCount!==0||context.port8000Listeners!==0)return hold('CURRENT_RESOURCE_CONFLICT');
+ if(context.traceCoverageVerified!==true)return hold('TRACE_COVERAGE_UNKNOWN');
+ if(context.existingLeaseVerified!==true||typeof context.owner!=='string'||!ID.test(context.owner)||typeof context.leaseId!=='string'||!ID.test(context.leaseId))return hold('EXISTING_LEASE_REQUIRED');
+ return {status:'RESOURCE_EVIDENCE_MATCH_REVIEW_ONLY',reason:'EXTERNAL_EXECUTION_GATE_REQUIRED',launchPermitted:false,sharedOwnerLeaseVerified:false};
+}
+module.exports={SCHEMA,TARGET,URL,canonical,sha,reviewRequest,reviewReceipt,reviewHeavyAdmission};
