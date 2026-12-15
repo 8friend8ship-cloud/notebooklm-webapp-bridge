@@ -1,4 +1,4 @@
-param()
+﻿param()
 $ErrorActionPreference='Continue'
 $ProgressPreference='SilentlyContinue'
 $Repo='8friend8ship-cloud/notebooklm-webapp-bridge'
@@ -12,25 +12,65 @@ $KeepAliveLocal=Join-Path $Root 'DesktopCommanderKeepAlive.ps1'
 $OpenAISyncLocal=Join-Path $Root 'OpenAIWebSyncGuard.ps1'
 $DriveMirrorFixLocal=Join-Path $Root 'DriveMirrorExactDiffFinalize.py'
 $PythonControlLocal=Join-Path $Root 'central_control_worker_v1.py'
-$WatchdogCommit='06f3959b43de365776e0bf9ad56b338dc14ca6d4'
+$WatchdogCommit='6b046fd8fbbde8edf196deb603a61d15a7d72632'
 $KeepAliveCommit='178eb2c03fcc1b992d94e03fe0d9873cc9cd9a55'
 $KeepAliveBlob='dd9000c76c76e62c5da982f6fc7ee2ffbd56357c'
-$WatchdogBlob='ab2e1e7225c095e9f9b447aba90a5360a7448537'
-$ResumeCommit='91c35b421446d7ddaab22731ca4089deb32c9f20'
-$ResumeBlob='00024421ddabb3e86253fa96f4030ab49c324495'
+$WatchdogBlob='3272474edbb1fed0a0654c589df98b37e0c9f4c2'
+$ResumeCommit='27eb9776b4e065c69e2563326435d314254cf4b1'
+$ResumeBlob='d3c3704c1534d3508f6411cd98c7125ca5f47187'
 New-Item -ItemType Directory -Force -Path $Root|Out-Null
-function Log([string]$m){Add-Content -LiteralPath $Log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $m" -Encoding UTF8}
+function Log([string]$m){
+  try {
+    if ([IO.File]::Exists($Log) -and ([IO.FileInfo]::new($Log)).Length -ge 8MB) {
+      $archive=$Log+'.archive.'+(Get-Date -Format 'yyyyMMdd_HHmmss_fff')+'.'+[guid]::NewGuid().ToString('N')
+      try { [IO.File]::Move($Log,$archive) } catch { Write-Warning ('AUTORESUME_LOG_ROTATION_DEFERRED '+$_.Exception.GetType().Name) }
+    }
+    Add-Content -LiteralPath $Log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $m" -Encoding UTF8 -ErrorAction Stop
+  } catch {
+    $failure=$_.Exception.GetType().Name
+    try {
+      $deferred=$Log+'.deferred.'+(Get-Date -Format 'yyyyMMdd_HHmmss_fff')+'.'+[guid]::NewGuid().ToString('N')
+      [IO.File]::WriteAllText($deferred,"[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $m"+[Environment]::NewLine,[Text.UTF8Encoding]::new($true))
+      Write-Warning ('AUTORESUME_LOG_WRITE_DEFERRED '+$failure)
+    } catch { Write-Warning ('AUTORESUME_LOG_WRITE_FAILED '+$failure+' FALLBACK_FAILED '+$_.Exception.GetType().Name) }
+  }
+}
 function HostHealthy{try{$h=Invoke-RestMethod -Uri 'http://127.0.0.1:8765/health' -Method Get -TimeoutSec 3;return [bool]$h.ok}catch{return $false}}
-function GitBlobSha1([string]$Path){$bytes=[IO.File]::ReadAllBytes($Path);$header=[Text.Encoding]::ASCII.GetBytes(("blob "+$bytes.Length+[char]0));$all=New-Object byte[]($header.Length+$bytes.Length);[Buffer]::BlockCopy($header,0,$all,0,$header.Length);[Buffer]::BlockCopy($bytes,0,$all,$header.Length,$bytes.Length);$sha=[Security.Cryptography.SHA1]::Create();try{return (($sha.ComputeHash($all)|ForEach-Object{$_.ToString('x2')})-join '')}finally{$sha.Dispose()}}
+function GitBlobSha1([string]$Path){return (GitBlobBytesSha1 ([IO.File]::ReadAllBytes($Path)))}
+function GitBlobBytesSha1([byte[]]$bytes){$header=[Text.Encoding]::ASCII.GetBytes(("blob "+$bytes.Length+[char]0));$all=New-Object byte[]($header.Length+$bytes.Length);[Buffer]::BlockCopy($header,0,$all,0,$header.Length);[Buffer]::BlockCopy($bytes,0,$all,$header.Length,$bytes.Length);$sha=[Security.Cryptography.SHA1]::Create();try{return (($sha.ComputeHash($all)|ForEach-Object{$_.ToString('x2')})-join '')}finally{$sha.Dispose()}}
 function ApiContent([string]$Path){$headers=@{'User-Agent'='HomeDesign-AutoResume';'Accept'='application/vnd.github+json'};$url='https://api.github.com/repos/'+$Repo+'/contents/'+$Path+'?ref=main&cb='+[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();Invoke-RestMethod -Uri $url -Headers $headers -Method Get -TimeoutSec 30}
 function RawUrl([string]$Path){'https://raw.githubusercontent.com/'+$Repo+'/main/'+$Path+'?cb='+[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()}
 function RefreshFile([string]$RepoPath,[string]$Dest,[string]$Label){
-  $tmp=$Dest+'.download';$mode='';$expected=''
-  try{Invoke-WebRequest -UseBasicParsing -Uri (RawUrl $RepoPath) -Headers @{'User-Agent'='HomeDesign-AutoResume-V9'} -OutFile $tmp -TimeoutSec 30;$mode='RAW'}catch{$r=ApiContent $RepoPath;[IO.File]::WriteAllBytes($tmp,[Convert]::FromBase64String(([string]$r.content-replace'\s','')));$expected=([string]$r.sha).ToLowerInvariant();$mode='API_FALLBACK'}
-  $actual=(GitBlobSha1 $tmp).ToLowerInvariant();if($expected -and $actual-ne$expected){Remove-Item $tmp -Force -ErrorAction SilentlyContinue;throw("${Label}_SHA_MISMATCH actual=$actual expected=$expected")}
-  Move-Item -LiteralPath $tmp -Destination $Dest -Force;Log ($Label+'_REFRESHED_'+$mode+' sha='+$actual);return $actual
+  $expected = ''
+  try {
+    $response = Invoke-WebRequest -UseBasicParsing -Uri (RawUrl $RepoPath) -Headers @{'User-Agent'='HomeDesign-AutoResume-V9'} -TimeoutSec 30
+    $bytes = $response.RawContentStream.ToArray()
+    $mode = 'RAW'
+  } catch {
+    $entry = ApiContent $RepoPath
+    $bytes = [Convert]::FromBase64String(([string]$entry.content -replace '\s',''))
+    $expected = ([string]$entry.sha).ToLowerInvariant()
+    $mode = 'API_FALLBACK'
+  }
+  $actual = GitBlobBytesSha1 $bytes
+  if ($expected -and $actual -ne $expected) {throw ("${Label}_SHA_MISMATCH actual=$actual expected=$expected")}
+  if ([IO.File]::Exists($Dest) -and (GitBlobSha1 $Dest) -eq $actual) {
+    Log ($Label+'_UNCHANGED_'+$mode+' sha='+$actual)
+    return $actual
+  }
+  $tmp = $Dest+'.'+[guid]::NewGuid().ToString('N')+'.download'
+  try {
+    [IO.File]::WriteAllBytes($tmp,$bytes)
+    if ((GitBlobSha1 $tmp) -ne $actual) {throw ("${Label}_STAGE_READBACK_MISMATCH")}
+    Move-Item -LiteralPath $tmp -Destination $Dest -Force -ErrorAction Stop
+  } finally {
+    if ([IO.File]::Exists($tmp)) {[IO.File]::Delete($tmp)}
+  }
+  Log ($Label+'_REFRESHED_'+$mode+' sha='+$actual)
+  return $actual
 }
 function RefreshPinnedFile([string]$Commit,[string]$Blob,[string]$RepoPath,[string]$Dest,[string]$Label){
+  # Immutable commit/blob: reuse only a locally hash-verified exact copy.
   if(Test-Path -LiteralPath $Dest -PathType Leaf){
     try{
       $cached=(GitBlobSha1 $Dest).ToLowerInvariant()
@@ -94,19 +134,34 @@ try{
   if((Test-Path -LiteralPath $morningPending) -and (Test-Path -LiteralPath $morningScript)){
     $sid=(Get-Process -Id $PID).SessionId
     if($sid -gt 0){
-      $morningRaw=& powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $morningScript -InteractiveResume 2>&1|Out-String
-      $morningRc=$LASTEXITCODE
-      Log ('MORNING_INTERACTIVE_RESUME_EXIT='+$morningRc+' '+$morningRaw.Trim())
+      # Existing MorningStartup priority guard, evaluated before spawning a child.
+      $morningNow=[datetimeoffset]::Now
+      $morningHour=$morningNow.Hour
+      $morningWait=''
+      if($morningHour -ge 10 -and $morningHour -lt 21){$morningWait='WAIT_DAYTIME_USER_PUBLICATION_PRIORITY'}
+      elseif($morningHour -ge 2 -and $morningHour -lt 6){$morningWait='WAIT_POWER_REST_WINDOW'}
+      if($morningWait){
+        $morningWaitRoot=Join-Path $env:USERPROFILE 'HomeDesignAutomationV7\CentralRemotePack'
+        $morningWaitReceipt=[ordered]@{at=$morningNow.ToString('o');state=$morningWait;pending_preserved=(Test-Path -LiteralPath $morningPending);ui_launched=$false;morning_gate_complete=$false;new_trigger=$false}
+        $morningWaitReceipt|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $morningWaitRoot 'MorningStartup_PriorityWait_Last.json') -Encoding UTF8
+        Log ('MORNING_INTERACTIVE_RESUME_EXIT=75 CHILD_SKIPPED_BY_EXISTING_PRIORITY_GUARD '+($morningWaitReceipt|ConvertTo-Json -Compress))
+      }else{
+        $morningRaw=& powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $morningScript -InteractiveResume 2>&1|Out-String
+        $morningRc=$LASTEXITCODE
+        Log ('MORNING_INTERACTIVE_RESUME_EXIT='+$morningRc+' '+$morningRaw.Trim())
+      }
     }
   }
 }catch{Log ('MORNING_INTERACTIVE_RESUME_EXCEPTION '+$_.Exception.Message)}
 try{$taskRepair=RepairVisibleScheduledActions;Log ('HIDDEN_TASK_REPAIR count='+@($taskRepair).Count)}catch{Log ('HIDDEN_TASK_REPAIR_FAILED '+$_.Exception.Message)}
 try{[void](RefreshPinnedFile $WatchdogCommit $WatchdogBlob 'local-agent/bootstrap/HomeDesignLocalWatchdog.ps1' $WatchdogLocal 'WATCHDOG')}catch{Log ('WATCHDOG_REFRESH_FAILED '+$_.Exception.Message);if(-not(Test-Path -LiteralPath $WatchdogLocal)){exit 2}}
-try{[void](RefreshPinnedFile $KeepAliveCommit $KeepAliveBlob 'local-agent/bootstrap/DesktopCommanderKeepAlive.ps1' $KeepAliveLocal 'KEEPALIVE')}catch{Log ('KEEPALIVE_REFRESH_FAILED '+$_.Exception.Message);if(-not(Test-Path -LiteralPath $KeepAliveLocal)){exit 2}}
+# Explicit local repair pin: fail closed instead of silently restoring the old receipt writer.
+$KeepAliveRepairSha='f4e12914f001f9a1a8e7883019df1349e60b9148db7cab48302a50405491f2a3'
+try{if((Get-FileHash -LiteralPath $KeepAliveLocal -Algorithm SHA256 -ErrorAction Stop).Hash -ine $KeepAliveRepairSha){throw 'REPAIR_SHA_MISMATCH'};Log ('KEEPALIVE_LOCAL_REPAIR_PIN_VERIFIED sha='+$KeepAliveRepairSha)}catch{Log ('KEEPALIVE_LOCAL_REPAIR_PIN_HOLD '+$_.Exception.Message);exit 8}
 try{[void](RefreshFile 'local-agent/bootstrap/AgentBootstrap.ps1' $BootstrapLocal 'BOOTSTRAP')}catch{Log ('BOOTSTRAP_REFRESH_FAILED '+$_.Exception.Message);if(-not(Test-Path -LiteralPath $BootstrapLocal)){exit 2}}
 try{[void](RefreshPinnedFile $ResumeCommit $ResumeBlob 'local-agent/bootstrap/RESUME_LOCAL_AGENT_ONCE.ps1' $ResumeLocal 'RESUME_SCRIPT')}catch{Log ('RESUME_REFRESH_FAILED '+$_.Exception.Message);if(-not(Test-Path -LiteralPath $ResumeLocal)){exit 2}}
 try{[void](RefreshFile 'local-agent/bootstrap/OpenAIWebSyncGuard.ps1' $OpenAISyncLocal 'OPENAI_WEB_SYNC')}catch{Log ('OPENAI_WEB_SYNC_REFRESH_FAILED '+$_.Exception.Message)}
-try{[void](RefreshFile 'local-agent/bootstrap/DriveMirrorExactDiffFinalize.py' $DriveMirrorFixLocal 'DRIVE_MIRROR_EXACT_DIFF')}catch{Log ('DRIVE_MIRROR_FIX_REFRESH_FAILED '+$_.Exception.Message)}
+Log 'DRIVE_MIRROR_LEGACY_REFRESH_SKIPPED_G_PRIMARY_F_TEMP_ONLY'
 $pcOwner=Get-ScheduledTask -TaskName 'HomeDesignAutomation-PythonControl' -ErrorAction SilentlyContinue
 if($pcOwner -and [string]$pcOwner.State -ne 'Disabled'){
   try{[void](RefreshFile 'local-agent/python/central_control_worker_v1.py' $PythonControlLocal 'PYTHON_CONTROL')}catch{Log ('PYTHON_CONTROL_REFRESH_FAILED '+$_.Exception.Message)}
@@ -122,7 +177,7 @@ if(Test-Path -LiteralPath $PythonControlLocal){
       $pcFresh=(((Get-Date)-(Get-Item -LiteralPath $pcReceipt).LastWriteTime).TotalMinutes -lt 12)
     }}catch{}
     if(-not $pcTask -or [string]$pcTask.State -eq 'Disabled'){
-      Log 'PYTHON_CONTROL_SKIP_DISABLED_OR_MISSING_BY_OWNER'
+      Log 'PYTHON_CONTROL_SKIP_DISABLED_BY_OWNER'
     }elseif($pcTask -and [string]$pcTask.State -eq 'Running'){
       Log 'PYTHON_CONTROL_DELEGATED_RUNNING_TASK'
     }elseif($pcTask -and [string]$pcTask.State -ne 'Disabled' -and $pcFresh){
@@ -159,22 +214,51 @@ if(Test-Path -LiteralPath $PythonControlLocal){
     }
   }catch{Log ('PYTHON_CONTROL_EXCEPTION '+$_.Exception.Message)}
 }
+function Get-KeepAliveReceiptGateRepair($Path,$Mirror,$Before,$Start,$End,$Rc,$RequestId,$RunId,$Caller){
+ if($Rc -ne 0){return 'HOLD_EXECUTION_ERROR'}
+ try{
+  if(-not [IO.File]::Exists($Path) -or -not [IO.File]::Exists($Mirror)){return 'HOLD_RECEIPT_MISSING'}
+  if((Get-Item -LiteralPath $Path).Length -gt 65536 -or (Get-Item -LiteralPath $Mirror).Length -gt 65536){return 'HOLD_RECEIPT_SIZE'}
+  $after=(Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash
+  if($Before -and $after -ieq $Before){return 'HOLD_UNCHANGED_RECEIPT'}
+  if($after -ine (Get-FileHash -LiteralPath $Mirror -Algorithm SHA256 -ErrorAction Stop).Hash){return 'HOLD_MIRROR_MISMATCH'}
+  $r=[IO.File]::ReadAllText($Path)|ConvertFrom-Json -ErrorAction Stop
+  if($r.schemaVersion -ne 2 -or $r.requestId -cne $RequestId -or $r.runId -cne $RunId -or $r.caller -cne $Caller){return 'HOLD_CORRELATION_MISMATCH'}
+  if($r.device -cne 'BOOK-1HE2THGKRA'){return 'HOLD_DEVICE_MISMATCH'}
+  foreach($field in @('startedAt','completedAt')){if([string]$r.$field -notmatch '(Z|[+-][0-9]{2}:[0-9]{2})$'){return 'HOLD_INVALID_TIME'}}
+  $started=[datetimeoffset]::Parse([string]$r.startedAt,[Globalization.CultureInfo]::InvariantCulture)
+  $stamp=[datetimeoffset]::Parse([string]$r.completedAt,[Globalization.CultureInfo]::InvariantCulture)
+  $now=[datetimeoffset]::UtcNow
+  if($Start -gt $End -or $End -gt $now.AddSeconds(5) -or $started -lt $Start -or $started -gt $stamp -or $stamp -gt $End -or ($now-$stamp).TotalSeconds -gt 600){return 'HOLD_STALE_RECEIPT'}
+  if($r.ok -isnot [bool] -or -not $r.ok -or $r.humanGate -isnot [bool] -or $r.humanGate -or $r.remoteChainRootCountAfter -isnot [int] -or $r.remoteChainRootCountAfter -ne 1 -or $r.tcpEstablishedAfter -isnot [int] -or $r.tcpEstablishedAfter -le 0 -or $r.status -cne 'LOCAL_TRANSPORT_HEALTHY_PREFLIGHT_KEEP_SESSION'){return 'HOLD_TRANSPORT_EVIDENCE'}
+  return 'VERIFIED_LOCAL_RECEIPT_PAIR_CLOUD_ACK_PENDING'
+ }catch{return 'HOLD_INVALID_EVIDENCE'}
+}
+$kaReceiptVerified=$false
 if(Test-Path -LiteralPath $KeepAliveLocal){
-  try{
-    $psi=New-Object Diagnostics.ProcessStartInfo;$psi.FileName='powershell.exe';$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
-    $psi.Arguments="-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$KeepAliveLocal`""
-    $kp=[Diagnostics.Process]::Start($psi);$done=$kp.WaitForExit(45000)
-    if(-not$done){try{& taskkill.exe /PID ([int]$kp.Id) /T /F 2>$null|Out-Null}catch{};$kaRc=124}else{$kaRc=[int]$kp.ExitCode}
-    $kaStatus='';try{if(Test-Path (Join-Path $Root 'REMOTE_DC_KEEPALIVE_LAST.json')){$kj=Get-Content (Join-Path $Root 'REMOTE_DC_KEEPALIVE_LAST.json') -Raw -Encoding UTF8|ConvertFrom-Json;$kaStatus=[string]$kj.status}}catch{}
-    Log ('KEEPALIVE_EXIT='+$kaRc+' status='+$kaStatus)
-  }catch{Log ('KEEPALIVE_EXCEPTION '+$_.Exception.Message)}
+ try{
+  $kaRequest=[guid]::NewGuid().ToString('D');$kaRun=[guid]::NewGuid().ToString('D')
+  $kaPath=Join-Path $Root 'REMOTE_DC_KEEPALIVE_LAST.json'
+  $centralName=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('MDBf7KSR7JWZ7JeQ7J207KCE7Yq4'))
+  $myDrive=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('64K0IOuTnOudvOydtOu4jA=='))
+  $kaMirror=Join-Path ('G:\'+$myDrive+'\'+$centralName) 'Runtime_Readback\REMOTE_DC_KEEPALIVE_LAST.json'
+  if(-not [IO.Directory]::Exists([IO.Path]::GetDirectoryName($kaMirror))){$kaMirror=Join-Path ('G:\My Drive\'+$centralName) 'Runtime_Readback\REMOTE_DC_KEEPALIVE_LAST.json'}
+  $kaBefore=$null;if(Test-Path -LiteralPath $kaPath){$kaBefore=(Get-FileHash -LiteralPath $kaPath -Algorithm SHA256 -ErrorAction Stop).Hash}
+  $kaStart=[datetimeoffset]::UtcNow
+  $psi=New-Object Diagnostics.ProcessStartInfo;$psi.FileName='powershell.exe';$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
+  $psi.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$KeepAliveLocal+'" -RequestId '+$kaRequest+' -RunId '+$kaRun+' -Caller AutoResume'
+  $kp=[Diagnostics.Process]::Start($psi);$done=$kp.WaitForExit(45000)
+  if(-not $done){try{& taskkill.exe /PID ([int]$kp.Id) /T /F 2>$null|Out-Null}catch{};$kaRc=124}else{$kaRc=[int]$kp.ExitCode}
+  $kaEnd=[datetimeoffset]::UtcNow
+  $kaStatus=Get-KeepAliveReceiptGateRepair $kaPath $kaMirror $kaBefore $kaStart $kaEnd $kaRc $kaRequest $kaRun 'AutoResume'
+  $kaReceiptVerified=($kaStatus -ceq 'VERIFIED_LOCAL_RECEIPT_PAIR_CLOUD_ACK_PENDING')
+  Log ('KEEPALIVE_EXIT='+$kaRc+' status='+$kaStatus+' requestId='+$kaRequest+' runId='+$kaRun)
+ }catch{Log ('KEEPALIVE_EXCEPTION '+$_.Exception.Message)}
 }
 if(Test-Path -LiteralPath $OpenAISyncLocal){
-  try{$syncRaw=& powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $OpenAISyncLocal -Apply 2>&1|Out-String;$syncRc=$LASTEXITCODE;Log ('OPENAI_WEB_SYNC_EXIT='+$syncRc+' '+($syncRaw.Trim()))}catch{Log ('OPENAI_WEB_SYNC_EXCEPTION '+$_.Exception.Message)}
+  try{$syncRaw=& powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $OpenAISyncLocal -Apply 2>&1|Out-String;$syncRc=$LASTEXITCODE;$receiptPath=Join-Path $Root 'OPENAI_WEB_SYNC_GUARD_LAST.json';$receiptExists=Test-Path -LiteralPath $receiptPath;Log ('OPENAI_WEB_SYNC_EXIT='+$syncRc+' output_chars='+$syncRaw.Length+' receipt_exists='+$receiptExists+' receipt_path='+$receiptPath)}catch{Log ('OPENAI_WEB_SYNC_EXCEPTION '+$_.Exception.Message)}
 }
-if((Test-Path -LiteralPath $DriveMirrorFixLocal) -and -not(DriveMirrorAlreadyVerified) -and -not(DriveMirrorFixRunning)){
-  try{$py=(Get-Command python.exe -ErrorAction SilentlyContinue).Source;if(-not$py){$py=(Get-Command python -ErrorAction SilentlyContinue).Source};if($py){Start-Process -FilePath $py -ArgumentList @("`"$DriveMirrorFixLocal`"") -WindowStyle Hidden|Out-Null;Log 'DRIVE_MIRROR_EXACT_DIFF_STARTED'}else{Log 'DRIVE_MIRROR_EXACT_DIFF_PYTHON_MISSING'}}catch{Log ('DRIVE_MIRROR_EXACT_DIFF_START_FAILED '+$_.Exception.Message)}
-}else{Log ('DRIVE_MIRROR_EXACT_DIFF_SKIP verified='+(DriveMirrorAlreadyVerified)+' running='+(DriveMirrorFixRunning))}
+Log 'DRIVE_MIRROR_LEGACY_AUTORUN_DISABLED_G_PRIMARY_F_TEMP_ONLY'
 try{
   $psi=New-Object Diagnostics.ProcessStartInfo
   $psi.FileName='powershell.exe';$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
@@ -182,4 +266,4 @@ try{
   $bp=[Diagnostics.Process]::Start($psi)
   Log ('BOOTSTRAP_ONESHOT_STARTED pid='+$bp.Id)
 }catch{Log ('BOOTSTRAP_ONESHOT_START_FAILED '+$_.Exception.Message)}
-try{& powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $ResumeLocal;$rc=$LASTEXITCODE;Log ("RESUME_EXIT=$rc HOST_HEALTH="+(HostHealthy)+" BOOTSTRAP_LOOP="+(BootstrapLoopPresent));exit $rc}catch{Log ('RESUME_EXCEPTION '+$_.Exception.Message);exit 3}
+try{& powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $ResumeLocal;$rc=$LASTEXITCODE;Log ("RESUME_EXIT=$rc HOST_HEALTH="+(HostHealthy)+" BOOTSTRAP_LOOP="+(BootstrapLoopPresent));if(-not $kaReceiptVerified){exit 7};exit $rc}catch{Log ('RESUME_EXCEPTION '+$_.Exception.Message);exit 3}
