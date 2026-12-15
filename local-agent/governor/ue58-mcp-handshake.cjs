@@ -1,9 +1,11 @@
 'use strict';
 const {reviewRequest,reviewReceipt,canonical,sha,URL}=require('./ue58-mcp-review.cjs');
 // A review-only client. No process launch, config writes, credentials or tool execution.
-async function handshake({request,context,verifyLease,transport=globalThis.fetch,protocolVersion='2025-06-18'}){
+async function handshake({request,context,verifyLease,transport=globalThis.fetch,protocolVersion='2025-11-25'}){
  const hold=reason=>({status:'HOLD',reason,actualMcpVerified:false,promotion:false});
  if(request?.method!=='tools/list'||typeof verifyLease!=='function'||typeof transport!=='function')return hold('CONTRACT');
+ const supported=new Set(['2025-11-25','2025-06-18','2024-11-05']);
+ if(!supported.has(protocolVersion))return hold('PROTOCOL_VERSION');
  const init={...request,method:'initialize'};
  const di=reviewRequest(init,context),dl=reviewRequest(request,context);
  if(dl.status==='REUSE_EXISTING_RECEIPT')return {status:dl.status,requestKey:dl.requestKey,actualMcpVerified:false,promotion:false};
@@ -25,12 +27,22 @@ async function handshake({request,context,verifyLease,transport=globalThis.fetch
  }
  try{
   const i=await post('initialize',{protocolVersion,capabilities:{},clientInfo:{name:'homedesign-ue58-review',version:'1.0.0'}},1);
-  if(i.result.serverInfo?.name!=='unreal-mcp'||typeof i.result.protocolVersion!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(i.result.protocolVersion)||!i.sessionId||i.sessionId.length>256||/[\r\n]/.test(i.sessionId))return hold('SERVER_IDENTITY');
+  if(i.result.serverInfo?.name!=='unreal-mcp'||!supported.has(i.result.protocolVersion)||!i.sessionId||i.sessionId.length>256||/[\r\n]/.test(i.sessionId))return hold('SERVER_IDENTITY');
   version=i.result.protocolVersion;session=i.sessionId;
   await post('notifications/initialized',undefined,undefined);
-  const l=await post('tools/list',{},2);
-  if(!Array.isArray(l.result.tools)||l.result.tools.some(t=>!t||typeof t.name!=='string'))return hold('TOOL_SCHEMA');
-  const receipt={requestKey:dl.requestKey,requestId:request.requestId,project:request.project,sourceSha:request.sourceSha,method:request.method,serverName:i.result.serverInfo.name,transportOk:true,jsonrpcError:false,actualAck:true,result:l.result,resultSha:sha(canonical(l.result))};
+  const tools=[],names=new Set(),cursors=new Set();let cursor;
+  for(let page=0;page<8;page++){
+   const l=await post('tools/list',cursor===undefined?{}:{cursor},page+2);
+   if(!Array.isArray(l.result.tools)||l.result.tools.some(t=>!t||typeof t.name!=='string'||!t.name))return hold('TOOL_SCHEMA');
+   for(const tool of l.result.tools){if(names.has(tool.name))return hold('DUPLICATE_TOOL');names.add(tool.name);tools.push(tool);if(tools.length>4096)return hold('TOOL_LIMIT');}
+   cursor=l.result.nextCursor;
+   if(cursor===undefined)break;
+   if(typeof cursor!=='string'||!cursor||cursor.length>2048||cursors.has(cursor))return hold('CURSOR_INVALID');
+   cursors.add(cursor);
+   if(page===7)return hold('PAGE_LIMIT');
+  }
+  const l={result:{tools}};
+  const receipt={requestKey:dl.requestKey,requestId:request.requestId,project:request.project,sourceSha:request.sourceSha,method:request.method,serverName:i.result.serverInfo.name,transportOk:true,jsonrpcError:false,actualAck:true,evidenceScope:'TRANSPORT_REVIEW_ONLY',result:l.result,resultSha:sha(canonical(l.result))};
   const reviewed=reviewReceipt(request,dl,receipt);
   return {status:reviewed.status,requestKey:dl.requestKey,protocolVersion:version,toolCount:l.result.tools.length,resultSha:receipt.resultSha,actualMcpVerified:false,promotion:false,receipt};
  }catch(e){return hold(String(e.message).slice(0,100));}
