@@ -246,10 +246,12 @@
           "reuse existing Epic Launcher window and UE 5.8.2 engine",
           "resume exact existing Fab listing and verified project route",
           "checkpoint task/node/route/source hash/result hash/actual ACK/FIRST_UNFINISHED",
-          "avoid repeated diagnostic and login prompts while session is valid"
+          "avoid repeated diagnostic and login prompts while session is valid",
+          "Dot/chat/existing agent share UE58_MCP_REVIEW_V1 canonical JSON request key and receipt validation",
+          "review source local-agent/governor/ue58-mcp-review.cjs; fixture test ue58-mcp-review.test.cjs; no actual dispatch"
         ],
         "binding": "EXISTING_APPROVED_CHROME_PROFILE_AND_NATIVE_EPIC_LAUNCHER_UE58_REVIEW_ONLY_NO_NEW_EXTENSION",
-        "gate": "LIVE_ACCOUNT_AND_TARGET_MATCH; EXISTING_SESSION_ONLY; SECURITY_PROMPT_USER_REVIEW; NO_CREDENTIAL_OR_TOKEN_READ; NO_AUTH_BYPASS; NO_AUTO_DOWNLOAD_INSTALL_OR_ENGINE_UPGRADE; ACTUAL_RESULT_ACK"
+        "gate": "LIVE_ACCOUNT_AND_TARGET_MATCH; EXISTING_SESSION_ONLY; SECURITY_PROMPT_USER_REVIEW; NO_CREDENTIAL_OR_TOKEN_READ; NO_AUTH_BYPASS; NO_AUTO_DOWNLOAD_INSTALL_OR_ENGINE_UPGRADE; ACTUAL_RESULT_ACK; LOCAL_ONLY_127.0.0.1; EXACT_PROJECT_OWNER_LEASE; SERIAL_REQUEST; NO_AUTOSTART; REVIEW_ONLY_INITIALIZE_TOOLS_LIST"
       }
     ],
     "runtimeGates": [
