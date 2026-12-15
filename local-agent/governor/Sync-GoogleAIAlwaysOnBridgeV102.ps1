@@ -88,7 +88,7 @@ function Add-Candidate([System.Collections.ArrayList]$List,[string]$Profile,[str
   if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { return }
   $manifest = Read-Json $manifestPath
   if (-not $manifest -or [string]$manifest.name -ne $ExpectedName) { return }
-  if (@($List | Where-Object { [string]$_.path -eq $resolved }).Count -gt 0) { return }
+  if (@($List | Where-Object { [string]$_.path -eq $resolved -and [string]$_.profile -eq $Profile }).Count -gt 0) { return }
   [void]$List.Add([pscustomobject]@{profile=$Profile;path=$resolved;source=$Source;version=[string]$manifest.version})
 }
 
@@ -121,6 +121,25 @@ function Get-Candidates {
   Scan-Profile $list 'HOMEDESIGN_CFT/Default' (Join-Path $DedicatedUserData 'Default')
   Add-Candidate $list 'KNOWN_FALLBACK' (Join-Path $env:USERPROFILE 'Downloads\Google_AI_Always_On_Bridge_v1.0.1_fixed\extension') 'KNOWN_PATH'
   return @($list)
+}
+
+# Normal Chrome and known fallback paths are inventory only.
+# A profile registration is necessary, not evidence of provider execution authority.
+function Select-DedicatedUpdateCandidates($Candidates) {
+  $eligible = @($Candidates | Where-Object {
+    [string]$_.profile -eq 'HOMEDESIGN_CFT/Default' -and
+    [string]$_.source -in @('Preferences','Secure Preferences') -and
+    -not [string]::IsNullOrWhiteSpace([string]$_.path)
+  })
+  if ($eligible.Count -ne 1) { return @() }
+  $target = $eligible[0]
+  $shared = @($Candidates | Where-Object {
+    [string]$_.path -eq [string]$target.path -and
+    [string]$_.profile -ne [string]$target.profile -and
+    [string]$_.profile -ne 'KNOWN_FALLBACK'
+  })
+  if ($shared.Count -ne 0) { return @() }
+  return @($target)
 }
 
 function Fetch-Canonical([string]$Relative,[string]$TempPath) {
@@ -198,11 +217,21 @@ function Update-Target($Candidate,[string]$Stamp) {
   }
 }
 
+function Test-DedicatedCommandLine([string]$CommandLine,[string]$UserDataPath) {
+  if ([string]::IsNullOrWhiteSpace($CommandLine) -or [string]::IsNullOrWhiteSpace($UserDataPath)) { return $false }
+  $matches = [regex]::Matches($CommandLine, '(?i)(?:^|\s)--user-data-dir(?:=|\s+)(?:"([^"]+)"|([^\s"]+))(?=\s|$)')
+  if ($matches.Count -ne 1) { return $false }
+  $value = $(if ($matches[0].Groups[1].Success) { $matches[0].Groups[1].Value } else { $matches[0].Groups[2].Value })
+  try { return [IO.Path]::GetFullPath($value).TrimEnd('\') -eq [IO.Path]::GetFullPath($UserDataPath).TrimEnd('\') }
+  catch { return $false }
+}
+
 function Get-CdpPorts {
   $ports = @()
   try {
     foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" -ErrorAction SilentlyContinue)) {
       $commandLine = [string]$process.CommandLine
+      if (-not (Test-DedicatedCommandLine $commandLine $DedicatedUserData)) { continue }
       if ($commandLine -match '--remote-debugging-port(?:=|\s+)(\d+)') { $ports += [int]$Matches[1] }
     }
   } catch {}
@@ -234,25 +263,32 @@ try{const r=await send('Runtime.evaluate',{expression:expr,returnByValue:true,aw
 }
 
 function Try-CdpReload {
-  foreach ($port in @(Get-CdpPorts)) {
-    try {
-      $targets = @(Invoke-RestMethod -Uri ('http://127.0.0.1:' + $port + '/json/list') -TimeoutSec 3)
-      $target = $targets | Where-Object { [string]$_.url -like ('chrome-extension://' + $ExtensionId + '/*') -and $_.webSocketDebuggerUrl } | Select-Object -First 1
-      if (-not $target) { continue }
-      $scheduled = Invoke-CdpExpression ([string]$target.webSocketDebuggerUrl) "(()=>{setTimeout(()=>chrome.runtime.reload(),120);return 'RELOAD_SCHEDULED'})()"
-      if (-not $scheduled.ok) { continue }
-      Start-Sleep -Seconds 4
-      $targets2 = @(Invoke-RestMethod -Uri ('http://127.0.0.1:' + $port + '/json/list') -TimeoutSec 3)
-      $target2 = $targets2 | Where-Object { [string]$_.url -like ('chrome-extension://' + $ExtensionId + '/*') -and $_.webSocketDebuggerUrl } | Select-Object -First 1
-      if (-not $target2) { return [pscustomobject]@{requested=$true;verified=$false;version='';build='';port=$port} }
-      $versionResult = Invoke-CdpExpression ([string]$target2.webSocketDebuggerUrl) 'chrome.runtime.getManifest().version'
-      $buildResult = Invoke-CdpExpression ([string]$target2.webSocketDebuggerUrl) 'globalThis.__GOOGLE_AI_ALWAYS_ON_BUILD__||""'
-      $version = $(if ($versionResult.ok) { [string]$versionResult.value } else { '' })
-      $build = $(if ($buildResult.ok) { [string]$buildResult.value } else { '' })
-      return [pscustomobject]@{requested=$true;verified=($version -eq $ExpectedVersion -and $build.Contains($ExpectedBuild));version=$version;build=$build;port=$port}
-    } catch {}
+  $ports = @(Get-CdpPorts)
+  if ($ports.Count -ne 1) { return [pscustomobject]@{requested=$false;verified=$false;version='';build='';port=$null;reason='HOLD_EXACT_DEDICATED_PORT_REQUIRED'} }
+  $port = $ports[0]
+  $attempted = $false
+  try {
+    $targets = @(Invoke-RestMethod -Uri ('http://127.0.0.1:' + $port + '/json/list') -TimeoutSec 3)
+    $targetMatches = @($targets | Where-Object { [string]$_.url -eq ('chrome-extension://' + $ExtensionId + '/service-worker.js') -and $_.type -eq 'service_worker' -and $_.webSocketDebuggerUrl })
+    if ($targetMatches.Count -ne 1) { return [pscustomobject]@{requested=$false;verified=$false;version='';build='';port=$port;reason='HOLD_EXACT_WORKER_REQUIRED'} }
+    $attempted = $true
+    $scheduled = Invoke-CdpExpression ([string]$targetMatches[0].webSocketDebuggerUrl) "(()=>{setTimeout(()=>chrome.runtime.reload(),120);return 'RELOAD_SCHEDULED'})()"
+    if (-not $scheduled.ok -or $scheduled.value -ne 'RELOAD_SCHEDULED') {
+      return [pscustomobject]@{requested=$true;verified=$false;version='';build='';port=$port;reason='HOLD_RELOAD_ACK_UNKNOWN_NO_RETRY'}
+    }
+    Start-Sleep -Seconds 4
+    $targets2 = @(Invoke-RestMethod -Uri ('http://127.0.0.1:' + $port + '/json/list') -TimeoutSec 3)
+    $target2Matches = @($targets2 | Where-Object { [string]$_.url -eq ('chrome-extension://' + $ExtensionId + '/service-worker.js') -and $_.type -eq 'service_worker' -and $_.webSocketDebuggerUrl })
+    if ($target2Matches.Count -ne 1) { return [pscustomobject]@{requested=$true;verified=$false;version='';build='';port=$port;reason='HOLD_RUNTIME_READBACK_REQUIRED'} }
+    $versionResult = Invoke-CdpExpression ([string]$target2Matches[0].webSocketDebuggerUrl) 'chrome.runtime.getManifest().version'
+    $buildResult = Invoke-CdpExpression ([string]$target2Matches[0].webSocketDebuggerUrl) 'globalThis.__GOOGLE_AI_ALWAYS_ON_BUILD__||""'
+    $version = $(if ($versionResult.ok) { [string]$versionResult.value } else { '' })
+    $build = $(if ($buildResult.ok) { [string]$buildResult.value } else { '' })
+    $verified = ($version -eq $ExpectedVersion -and $build -eq $ExpectedBuild)
+    return [pscustomobject]@{requested=$true;verified=$verified;version=$version;build=$build;port=$port;reason=$(if ($verified) {'RUNTIME_VERSION_BUILD_READBACK_ONLY'} else {'HOLD_RUNTIME_READBACK_REQUIRED'})}
+  } catch {
+    return [pscustomobject]@{requested=$attempted;verified=$false;version='';build='';port=$port;reason=$(if ($attempted) {'HOLD_RELOAD_ACK_UNKNOWN_NO_RETRY'} else {'HOLD_TARGET_READ_FAILED'})}
   }
-  return [pscustomobject]@{requested=$false;verified=$false;version='';build='';port=$null}
 }
 
 function Find-CftChrome {
@@ -278,7 +314,7 @@ function Restart-Dedicated([string]$ExtensionPath) {
     )
     Start-Process -FilePath $chrome.FullName -ArgumentList $args -WorkingDirectory $chrome.Directory.FullName | Out-Null
     Start-Sleep -Seconds 5
-    return [pscustomobject]@{requested=$true;verified=$true;version=$ExpectedVersion;reason='DEDICATED_CFT_RESTARTED'}
+    return [pscustomobject]@{requested=$true;verified=$false;version='';reason='DEDICATED_CFT_RESTART_REQUESTED_RUNTIME_READBACK_REQUIRED'}
   } catch { return [pscustomobject]@{requested=$true;verified=$false;version='';reason=$_.Exception.Message} }
 }
 
@@ -287,8 +323,8 @@ $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $updates = @()
 $errors = @()
 try {
-  $candidates = @(Get-Candidates)
-  if ($candidates.Count -eq 0) { throw 'INSTALLED_EXTENSION_PATH_NOT_FOUND' }
+  $candidates = @(Select-DedicatedUpdateCandidates @(Get-Candidates))
+  if ($candidates.Count -ne 1) { throw 'HOLD_EXACT_DEDICATED_REGISTERED_TARGET_REQUIRED' }
   foreach ($candidate in $candidates) {
     try { $updates += Update-Target $candidate $stamp }
     catch { $errors += ([string]$candidate.profile + ':' + $_.Exception.Message) }
@@ -299,7 +335,7 @@ try {
   $dedicated = [pscustomobject]@{requested=$false;verified=$false;version='';reason='NOT_NEEDED'}
   if (-not $reload.verified) {
     $dedicatedCandidate = @($updates | Where-Object { [string]$_.profile -like 'HOMEDESIGN_CFT/*' }) | Select-Object -First 1
-    if ($dedicatedCandidate) { $dedicated = Restart-Dedicated ([string]$dedicatedCandidate.path) }
+    if ($dedicatedCandidate) { $dedicated = [pscustomobject]@{requested=$false;verified=$false;version='';reason='HOLD_DEDICATED_RESTART_OWNER_REQUIRED'} }
   }
   $runtimeVersion = $(if ($reload.version) { [string]$reload.version } elseif ($dedicated.verified) { $ExpectedVersion } else { '' })
   $runtimeVerified = [bool]($reload.verified -or $dedicated.verified)
