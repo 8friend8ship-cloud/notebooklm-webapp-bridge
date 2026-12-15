@@ -2,8 +2,8 @@
   "enabled": false,
   "requestId": "RDC_SION_UE_RECOVERY_20261029_0703KST",
   "target": "BOOK-1HE2THGKRA",
-  "reason": "RemoteDC dropped offline immediately after UE5.8 Sion MetaHuman startup check on 2026-10-29 07:03 KST. Reuse existing recovery lineage; verify first, recover only if unhealthy.",
-  "package": "@wonderwhy-er/desktop-commander@0.2.48",
+  "reason": "RemoteDC dropped offline immediately after UE5.8 Sion MetaHuman startup check on 2026-10-29 07:03 KST. Reuse existing recovery lineage; verify first, recover only if unhealthy. Historical request retired; package reference normalized to the approved 0.2.51 baseline on 2026-12-15. This does not reactivate the expired request or certify recovery.",
+  "package": "@wonderwhy-er/desktop-commander@0.2.51",
   "action": "VERIFY_THEN_RECOVER_IF_UNHEALTHY",
   "preferredConsumers": [
     "NOTEBOOK_PACK",
