@@ -18,6 +18,6 @@ test('Existing Chrome startup entry and synchronized readback', {
     throw new Error('PowerShell fixture failed. stdout: ' + error.stdout + ' stderr: ' + error.stderr, { cause: error });
   }
   const result = JSON.parse(output.trim());
-  assert.equal(result.total, 19);
+  assert.equal(result.total, 20);
   assert.equal(result.failed, 0);
 });

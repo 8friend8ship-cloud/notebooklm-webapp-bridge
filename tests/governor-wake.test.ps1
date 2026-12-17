@@ -33,7 +33,8 @@ try{
   New-Item -ItemType Directory -Path $GovRoot,$target,(Join-Path $target 'Chrome_Extension_Governor')|Out-Null
   $GovStatePath=Join-Path $GovRoot 'state.json';$InventoryPath=Join-Path $GovRoot 'inventory.json'
   $stamp='2026-12-17T00:00:00Z'
-  [IO.File]::WriteAllText($GovStatePath,('{"generatedAt":"'+$stamp+'"}'))
+  $fixtureReport='{"generatedAt":"'+$stamp+'","scanEngine":"NODE","policyUpdatedAt":"policy-fixture"}'
+  [IO.File]::WriteAllText($GovStatePath,$fixtureReport)
   [IO.File]::WriteAllText($InventoryPath,'[{"id":"fixture"}]')
   $script:mode='ok';$script:syncCalls=0; $script:runOk=$true
   function RunApprovedGovernor{return @{ok=$script:runOk;reportGeneratedAt=$stamp}}
@@ -57,6 +58,10 @@ try{
     $r=Invoke-GovernorCycle $true
     Assert-True (($mode -eq 'ok' -and $r.driveSync.ok) -or ($mode -ne 'ok' -and -not $r.driveSync.ok)) ('SYNC '+$mode)
   }
+  [IO.File]::WriteAllText($GovStatePath,('{"generatedAt":"'+$stamp+'","scanEngine":"NODE"}'))
+  $script:mode='ok';$before=$script:syncCalls;$r=Invoke-GovernorCycle $true
+  Assert-True (-not $r.driveSync.ok -and $script:syncCalls -eq $before) 'NO_SYNC_WITHOUT_POLICY'
+  [IO.File]::WriteAllText($GovStatePath,$fixtureReport)
   $script:runOk=$false;$before=$script:syncCalls;$r=Invoke-GovernorCycle $true
   Assert-True (-not $r.governorRun.ok -and $script:syncCalls -eq $before) 'NO_SYNC_AFTER_SCAN_FAILURE'
   $script:runOk=$true;$r=Invoke-GovernorCycle $false

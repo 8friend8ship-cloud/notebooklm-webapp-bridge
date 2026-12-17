@@ -141,6 +141,9 @@ function Invoke-GovernorDriveSync($GovernorRun){
   $start=[DateTime]::UtcNow
   $result=[ordered]@{ok=$false;status='SYNC_NOT_VERIFIED'}
   try{
+    $g=ReadJson $GovStatePath
+    if(-not $g -or $g.scanEngine -ne 'NODE' -or [string]::IsNullOrWhiteSpace([string]$g.policyUpdatedAt) -or
+       [string]$g.generatedAt -ne [string]$GovernorRun.reportGeneratedAt){throw 'GOVERNOR_POLICY_OR_REPORT_NOT_VERIFIED'}
     $r=Invoke-ApprovedGovernorSource $syncPath $syncSha
     if(-not $r.ok){throw 'SYNC_SOURCE_OR_EXECUTION_FAILED'}
     $s=ReadJson (Join-Path $GovRoot 'drive-sync.json')

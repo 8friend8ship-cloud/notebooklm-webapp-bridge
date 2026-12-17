@@ -6,7 +6,7 @@ $ProgressPreference='SilentlyContinue'
 $Base=Join-Path $env:LOCALAPPDATA 'HomeDesignAutomationV7'
 $GovRoot=Join-Path $Base 'ChromeGovernor'
 $Readback=Join-Path $Base 'LocalAgent\RunChromeGovernorReadbackV2.ps1'
-$ReadbackSha='f3250480d0cabf8fde3f6a76e997e161daf8117a99058a91083204b663879b2b'
+$ReadbackSha='e85a28214ed0ff62abe38d99eadd3902b9494283802b348f5c975b82d74c2335'
 $WakeState=Join-Path $GovRoot 'governor-wake-state.json'
 $IntervalSeconds=900
 
