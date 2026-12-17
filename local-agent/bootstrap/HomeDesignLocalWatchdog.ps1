@@ -5,6 +5,9 @@ $Version='WATCHDOG_V27_P0_RDC_CANONICAL_PYTHON_20261013'
 $Repo='8friend8ship-cloud/notebooklm-webapp-bridge'
 $SupervisorCommit='a329971bdfd4bd9c7f2a84fc36c9ae768091d457'
 $SupervisorBlob='934e37d58c6fa139131054a3ce4db1830e7f49da'
+# Review baseline for Bootstrap. Release requires separate approval.
+$BootstrapCommit='c567385ebf35d132cd839c68a6960825e07bf298'
+$BootstrapBlob='35c6c57201d3933b1f54cb216d02a74f2928e7c2'
 $LegacyBlob='ecd3a75d2ad8314a44772d91df1905632eeec94d'
 $Base=Join-Path $env:LOCALAPPDATA 'HomeDesignAutomationV7'
 $Root=Join-Path $Base 'LocalAgent'
@@ -100,22 +103,54 @@ function StableMeta{
   try{$j=[Text.Encoding]::UTF8.GetString([byte[]]$f.bytes)|ConvertFrom-Json;$o.enabled=[bool]$j.enabled;$o.version=[string]$j.version;$o.notes=[string]$j.notes;$o.sha=[string]$f.sha;$o.transport=[string]$f.mode;$o.ok=$true}catch{$o.error='META_PARSE='+$_.Exception.Message}
   [pscustomobject]$o
 }
-function EnsureBootstrapLatest{
-  $o=[ordered]@{ok=$false;beforePresent=(BootstrapPresent);refreshed=$false;restarted=$false;sha='';transport='';error=''}
+function Write-BootstrapStage([string]$Path,[byte[]]$Bytes){
+  [IO.File]::WriteAllBytes($Path,$Bytes)
+}
+function Test-DataPlanePinned{
+  if($DataPlaneBlob -notmatch '^[0-9a-fA-F]{40}$'){return $false}
+  try{return ((Test-Path -LiteralPath $RemoteDataPlaneGuardLocal -PathType Leaf) -and ((GitBlobSha1 $RemoteDataPlaneGuardLocal) -ieq $DataPlaneBlob))}catch{return $false}
+}
+function EnsureBootstrapPinned{
+  $o=[ordered]@{ok=$false;beforePresent=(BootstrapPresent);refreshed=$false;restarted=$false;sha='';transport='';error='';localVerified=$false;runtimeVersionVerified=$false;state='HOLD'}
+  $tmp=''
   try{
-    $f=FetchRepoBytes 'local-agent/bootstrap/AgentBootstrap.ps1' 20;if(-not$f.ok){throw $f.error}
-    $o.sha=[string]$f.sha;$o.transport=[string]$f.mode
-    $needs= -not(Test-Path -LiteralPath $BootstrapLocal -PathType Leaf)
-    if(-not$needs){$needs=((GitBlobSha1 $BootstrapLocal).ToLowerInvariant()-ne([string]$f.sha).ToLowerInvariant())}
-    if($needs){
-      $tmp=$BootstrapLocal+'.watchdog-v19';[IO.File]::WriteAllBytes($tmp,[byte[]]$f.bytes);if((GitBlobSha1 $tmp).ToLowerInvariant()-ne([string]$f.sha).ToLowerInvariant()){Remove-Item $tmp -Force -ErrorAction SilentlyContinue;throw 'BOOTSTRAP_SHA_MISMATCH'}
-      Move-Item $tmp $BootstrapLocal -Force;$o.refreshed=$true
-      foreach($p in @(BootstrapProcesses)){try{& taskkill.exe /PID ([int]$p.ProcessId) /T /F 2>$null|Out-Null}catch{}}
-      Start-Sleep -Milliseconds 500
+    if($BootstrapCommit -notmatch '^[0-9a-fA-F]{40}$' -or $BootstrapBlob -notmatch '^[0-9a-fA-F]{40}$'){throw 'BOOTSTRAP_PIN_INVALID'}
+    $matchesLocal=$false
+    if(Test-Path -LiteralPath $BootstrapLocal -PathType Leaf){
+      $matchesLocal=((GitBlobSha1 $BootstrapLocal) -ieq $BootstrapBlob)
     }
-    if(-not(BootstrapPresent)){Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',"`"$BootstrapLocal`"") -WindowStyle Hidden|Out-Null;Start-Sleep -Seconds 2;$o.restarted=$true}
+    if(-not $matchesLocal){
+      if(BootstrapPresent){$o.state='HOLD_RUNNING_UNVERIFIED';throw 'BOOTSTRAP_RUNNING_LOCAL_PIN_MISMATCH'}
+      $f=FetchPinnedBytes $BootstrapCommit 'local-agent/bootstrap/AgentBootstrap.ps1' $BootstrapBlob 20
+      if(-not $f.ok){throw ('BOOTSTRAP_PIN_FETCH_FAILED '+$f.error)}
+      if((GitBlobSha1Bytes ([byte[]]$f.bytes)) -ine $BootstrapBlob){throw 'BOOTSTRAP_FETCH_BLOB_MISMATCH'}
+      $o.transport='PINNED'
+      $tmp=$BootstrapLocal+'.watchdog-'+[guid]::NewGuid().ToString('N')+'.download'
+      Write-BootstrapStage $tmp ([byte[]]$f.bytes)
+      if((GitBlobSha1 $tmp) -ine $BootstrapBlob){throw 'BOOTSTRAP_STAGE_BLOB_MISMATCH'}
+      if(BootstrapPresent){$o.state='HOLD_RUNNING_UNVERIFIED';throw 'BOOTSTRAP_STARTED_DURING_STAGE'}
+      Move-Item -LiteralPath $tmp -Destination $BootstrapLocal -Force -ErrorAction Stop
+      $o.refreshed=$true
+    }else{$o.transport='VERIFIED_LOCAL'}
+    if(-not (Test-Path -LiteralPath $BootstrapLocal -PathType Leaf)){throw 'BOOTSTRAP_LOCAL_MISSING'}
+    if((GitBlobSha1 $BootstrapLocal) -ine $BootstrapBlob){throw 'BOOTSTRAP_LOCAL_BLOB_MISMATCH'}
+    $o.localVerified=$true
+    $o.sha=$BootstrapBlob
+    if(BootstrapPresent){
+      $o.state='LOCAL_PIN_VERIFIED_RUNNING_IDENTITY_UNVERIFIED'
+    }else{
+      $quotedPath='"'+$BootstrapLocal+'"'
+      $null=Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',$quotedPath) -WindowStyle Hidden -ErrorAction Stop
+      $o.restarted=$true
+      $o.state='LOCAL_PIN_VERIFIED_START_REQUESTED'
+    }
     $o.ok=$true
   }catch{$o.error=$_.Exception.Message}
+  finally{
+    if($tmp -and (Test-Path -LiteralPath $tmp -PathType Leaf)){
+      Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
+  }
   [pscustomobject]$o
 }
 $start=(Get-Date).ToString('o');Save $Entry 'WATCHDOG_ENTRY_LATEST.json' ([ordered]@{ok=$true;action='WATCHDOG_ENTRY_V19_PINNED_SUPERVISOR';version=$Version;pid=$PID;startedAt=$start;normalChromeTouched=$false;oauthChanged=$false;scopeChanged=$false})
@@ -128,7 +163,7 @@ try{
     if(-not$need){$need=((GitBlobSha1 $RemoteDataPlaneGuardLocal).ToLowerInvariant()-ne([string]$f.sha).ToLowerInvariant())}
     if($need){[IO.File]::WriteAllBytes(($RemoteDataPlaneGuardLocal+'.download'),[byte[]]$f.bytes);Move-Item ($RemoteDataPlaneGuardLocal+'.download') $RemoteDataPlaneGuardLocal -Force}
   }
-  if(Test-Path -LiteralPath $RemoteDataPlaneGuardLocal -PathType Leaf){
+  if(Test-DataPlanePinned){
     & powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $RemoteDataPlaneGuardLocal | Out-Null
   }
 }catch{}
@@ -147,7 +182,7 @@ if(Test-Path $supervisorLocal){$supervisorRc=RunBoundedPowerShell $supervisorLoc
 try{
   $auditLocal=Join-Path $Root 'NotebookAuditPack.ps1'
   foreach($spec in @(@('local-agent/bootstrap/RemoteDcDataPlaneGuard.ps1',$RemoteDataPlaneGuardLocal,$DataPlaneCommit,$DataPlaneBlob),@('local-agent/bootstrap/NotebookAuditPack.ps1',$auditLocal,$AuditCommit,$AuditBlob))){try{$f=FetchPinnedBytes $spec[2] $spec[0] $spec[3] 15;if($f.ok){$need=(-not(Test-Path $spec[1]));if(-not$need){$need=((GitBlobSha1 $spec[1]).ToLowerInvariant()-ne([string]$f.sha).ToLowerInvariant())};if($need){[IO.File]::WriteAllBytes(($spec[1]+'.download'),[byte[]]$f.bytes);Move-Item ($spec[1]+'.download') $spec[1] -Force}}}catch{}}
-  if(Test-Path -LiteralPath $RemoteDataPlaneGuardLocal -PathType Leaf){& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $RemoteDataPlaneGuardLocal | Out-Null}
+  if(Test-DataPlanePinned){& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $RemoteDataPlaneGuardLocal | Out-Null}
   if(Test-Path -LiteralPath $auditLocal -PathType Leaf){& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $auditLocal | Out-Null}
 }catch{}
 try{
@@ -176,8 +211,8 @@ $chatgptAutoOpenDisabled=$true
 $s=StableMeta
 $hold=[bool]($s.ok-and-not$s.enabled-and([string]$s.notes-match'TABLET_PRIMARY_HOLD|TABLET_OWNER_LOCK_ACTIVE'))
 if($hold){
-  $shutdown=StopDedicatedNotebookLM;$hostRestore=EnsureHost129;$flowRestore=EnsureFlowCdp;$bootstrap=EnsureBootstrapLatest;$ok=[bool]($shutdown.ok-and$hostRestore.ok-and$flowRestore.ok-and$bootstrap.ok)
-  Save $Receipt 'WATCHDOG_LAST.json' ([ordered]@{ok=$ok;action='WATCHDOG_TABLET_PRIMARY_HOLD_V19_PINNED_SUPERVISOR';version=$Version;startedAt=$start;completedAt=(Get-Date).ToString('o');hostHealthy=(HostHealthy);hostRestoreBefore=[bool]$hostRestore.before;hostRestoreRestarted=[bool]$hostRestore.restarted;hostRestoreOk=[bool]$hostRestore.ok;hostRestoreError=[string]$hostRestore.error;flowCdp9224Before=[bool]$flowRestore.before;flowCdp9224Started=[bool]$flowRestore.started;flowCdp9224Ok=[bool]$flowRestore.ok;flowCdp9224Error=[string]$flowRestore.error;flowDemandGuard=[string]$flowRestore.demandGuard;flowAutoOpenAllowed=[bool]$flowRestore.allowOpen;tabletPrimaryOwner=$true;notebookLaptopHeld=$true;flowLaptopFallbackEnabled=[bool]$flowRestore.allowOpen;stableMetaReachable=$true;stableMetaTransport=[string]$s.transport;stableEnabled=$false;stableNotes=[string]$s.notes;bootstrapBefore=[bool]$bootstrap.beforePresent;bootstrapRefreshed=[bool]$bootstrap.refreshed;bootstrapRestarted=[bool]$bootstrap.restarted;bootstrapOk=[bool]$bootstrap.ok;bootstrapSha=[string]$bootstrap.sha;bootstrapTransport=[string]$bootstrap.transport;bootstrapError=[string]$bootstrap.error;currentVersion=(CurrentVersion);notebooklmRuntimeChecked=$true;dedicatedNotebookChromeBefore=[int]$shutdown.before;dedicatedNotebookChromeStopped=[int]$shutdown.stopped;dedicatedNotebookChromeAfter=[int]$shutdown.after;autoResumeInvoked=$false;independentLanesExpected='FLOW,IMAGE,APPSCRIPT';normalChromeTouched=$false;oauthChanged=$false;scopeChanged=$false;exitCode=($(if($ok){0}else{4}))})
+  $shutdown=StopDedicatedNotebookLM;$hostRestore=EnsureHost129;$flowRestore=EnsureFlowCdp;$bootstrap=EnsureBootstrapPinned;$ok=[bool]($shutdown.ok-and$hostRestore.ok-and$flowRestore.ok-and$bootstrap.ok)
+  Save $Receipt 'WATCHDOG_LAST.json' ([ordered]@{ok=$ok;action='WATCHDOG_TABLET_PRIMARY_HOLD_V19_PINNED_SUPERVISOR';version=$Version;startedAt=$start;completedAt=(Get-Date).ToString('o');hostHealthy=(HostHealthy);hostRestoreBefore=[bool]$hostRestore.before;hostRestoreRestarted=[bool]$hostRestore.restarted;hostRestoreOk=[bool]$hostRestore.ok;hostRestoreError=[string]$hostRestore.error;flowCdp9224Before=[bool]$flowRestore.before;flowCdp9224Started=[bool]$flowRestore.started;flowCdp9224Ok=[bool]$flowRestore.ok;flowCdp9224Error=[string]$flowRestore.error;flowDemandGuard=[string]$flowRestore.demandGuard;flowAutoOpenAllowed=[bool]$flowRestore.allowOpen;tabletPrimaryOwner=$true;notebookLaptopHeld=$true;flowLaptopFallbackEnabled=[bool]$flowRestore.allowOpen;stableMetaReachable=$true;stableMetaTransport=[string]$s.transport;stableEnabled=$false;stableNotes=[string]$s.notes;bootstrapBefore=[bool]$bootstrap.beforePresent;bootstrapRefreshed=[bool]$bootstrap.refreshed;bootstrapRestarted=[bool]$bootstrap.restarted;bootstrapOk=[bool]$bootstrap.ok;bootstrapSha=[string]$bootstrap.sha;bootstrapTransport=[string]$bootstrap.transport;bootstrapError=[string]$bootstrap.error;bootstrapLocalVerified=[bool]$bootstrap.localVerified;bootstrapRuntimeVersionVerified=[bool]$bootstrap.runtimeVersionVerified;bootstrapState=[string]$bootstrap.state;currentVersion=(CurrentVersion);notebooklmRuntimeChecked=$true;dedicatedNotebookChromeBefore=[int]$shutdown.before;dedicatedNotebookChromeStopped=[int]$shutdown.stopped;dedicatedNotebookChromeAfter=[int]$shutdown.after;autoResumeInvoked=$false;independentLanesExpected='FLOW,IMAGE,APPSCRIPT';normalChromeTouched=$false;oauthChanged=$false;scopeChanged=$false;exitCode=($(if($ok){0}else{4}))})
   try{$WatchdogMutex.ReleaseMutex();$WatchdogMutex.Dispose()}catch{}
   if($ok){exit 0}else{exit 4}
 }
@@ -186,5 +221,6 @@ try{
   $raw='https://raw.githubusercontent.com/'+$Repo+'/'+$LegacyBlob+'/local-agent/bootstrap/HomeDesignLocalWatchdog.ps1'
   $wc=New-Object Net.WebClient;try{$wc.Headers['User-Agent']='HomeDesign-Watchdog-V19';$legacy=$wc.DownloadData($raw)}finally{$wc.Dispose()}
   if(-not$legacy-or$legacy.Length-eq0){throw 'LEGACY_WATCHDOG_RAW_EMPTY'}
-  $p=Join-Path $Root 'HomeDesignLocalWatchdog-V6-delegate.ps1';[IO.File]::WriteAllBytes($p,$legacy);try{$WatchdogMutex.ReleaseMutex();$WatchdogMutex.Dispose()}catch{};& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $p;exit $LASTEXITCODE
+  if((GitBlobSha1Bytes $legacy) -ine $LegacyBlob){throw 'LEGACY_WATCHDOG_BLOB_MISMATCH'}
+  $p=Join-Path $Root 'HomeDesignLocalWatchdog-V6-delegate.ps1';[IO.File]::WriteAllBytes($p,$legacy);if((GitBlobSha1 $p) -ine $LegacyBlob){throw 'LEGACY_WATCHDOG_READBACK_MISMATCH'};try{$WatchdogMutex.ReleaseMutex();$WatchdogMutex.Dispose()}catch{};& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $p;exit $LASTEXITCODE
 }catch{Save $Receipt 'WATCHDOG_LAST.json' ([ordered]@{ok=$false;action='WATCHDOG_V19_DELEGATE_ERROR';version=$Version;startedAt=$start;completedAt=(Get-Date).ToString('o');autoResumeInvoked=$false;error=$_.Exception.Message;exitCode=3});try{$WatchdogMutex.ReleaseMutex();$WatchdogMutex.Dispose()}catch{};exit 3}
