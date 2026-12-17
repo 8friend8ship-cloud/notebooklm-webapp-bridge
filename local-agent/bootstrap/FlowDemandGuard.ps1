@@ -1,14 +1,14 @@
 param([switch]$Apply)
 $ErrorActionPreference='Continue'
 $ProgressPreference='SilentlyContinue'
-$Version='FLOW_DEMAND_GUARD_V1_20260910'
+$Version='FLOW_DEMAND_GUARD_V1_P341_20261210'
 $Base=Join-Path $env:LOCALAPPDATA 'HomeDesignAutomationV7'
 $Root=Join-Path $Base 'LocalAgent'
 $DedicatedUserData=Join-Path $Base 'ChromeUserData'
 $Registry=Join-Path $Root 'RUN_OWNED_UI_REGISTRY.json'
 $Receipt=Join-Path $Root 'FLOW_DEMAND_GUARD_LAST.json'
 $StaleMinutes=15
-$NoDemandCloseMinutes=5
+$NoDemandCloseMinutes=60
 New-Item -ItemType Directory -Force -Path $Root|Out-Null
 $Terminal='(?i)^(COMPLETE|COMPLETED|DONE|CLOSED|STALE|SUPERSEDED|ABANDONED|EXPIRED|FAILED|CANCELLED|CANCELED)$'
 Add-Type -TypeDefinition @"
@@ -35,6 +35,9 @@ $d=FlowDemand;$procs=@(DedicatedFlowProc);$roots=@(RootFlowProc $procs);$fg=Fore
 $decision='HOLD_NO_DEMAND';$allowOpen=$false
 if($d.active-gt0-and$d.fresh-gt0){$decision='ALLOW_FLOW_RUNTIME';$allowOpen=$true}elseif($d.active-gt0){$decision='HOLD_STALE_PROGRESS'}
 $holdSince=$(if($allowOpen){$null}else{PreviousHoldSince $decision});$holdMin=$(if($holdSince){[math]::Round(((Get-Date)-$holdSince).TotalMinutes,1)}else{0});$stopped=@()
-if($Apply-and-not$allowOpen-and-not$foregroundOwned-and$holdMin-ge$NoDemandCloseMinutes){foreach($r in $roots){try{$pid=[int]$r.ProcessId;if($pid-gt0){& taskkill.exe /PID $pid /T /F 2>$null|Out-Null;if($LASTEXITCODE-eq0){$stopped+=$pid}}}catch{}};if($stopped.Count){Start-Sleep -Seconds 1;$procs=@(DedicatedFlowProc);$roots=@(RootFlowProc $procs);$cdp=CdpHealthy}}
-$out=[ordered]@{ok=$true;version=$Version;time=(Get-Date).ToString('o');decision=$decision;allowOpen=$allowOpen;activeFlowDemand=$d.active;freshFlowDemand=$d.fresh;demandEvidence=$d.items;staleMinutes=$StaleMinutes;holdSince=$(if($holdSince){$holdSince.ToString('o')}else{''});holdMinutes=$holdMin;dedicatedFlowProcessCount=$procs.Count;dedicatedFlowRootCount=$roots.Count;dedicatedFlowRootPids=@($roots|ForEach-Object{[int]$_.ProcessId});cdp9224Healthy=$cdp;foregroundPid=$fg;automationFlowForeground=$foregroundOwned;apply=[bool]$Apply;stoppedExactRootPids=$stopped;manualWindowProtected=$true;normalChromeTouched=$false;policy='NO_ACTIVE_DEMAND=>NO_REOPEN;STALE_PROGRESS=>CIRCUIT_BREAKER;ACTIVE_FRESH=>REUSE_OR_OPEN_ONE;ONLY_DEDICATED_9224_PROFILE_MANAGED;FOREGROUND_MANUAL_USE_PROTECTED'}
+# Demand state alone does not prove safe closure. Exact run ownership, completion,
+# artifact/readback and inactivity are handled by the shared Chrome cleanup owner.
+# Preserve demand gating; never terminate a browser root from this guard.
+$closeDeferred=[bool]($Apply-and-not$allowOpen-and-not$foregroundOwned-and$holdMin-ge$NoDemandCloseMinutes)
+$out=[ordered]@{ok=$true;version=$Version;time=(Get-Date).ToString('o');decision=$decision;allowOpen=$allowOpen;activeFlowDemand=$d.active;freshFlowDemand=$d.fresh;demandEvidence=$d.items;staleMinutes=$StaleMinutes;holdSince=$(if($holdSince){$holdSince.ToString('o')}else{''});holdMinutes=$holdMin;dedicatedFlowProcessCount=$procs.Count;dedicatedFlowRootCount=$roots.Count;dedicatedFlowRootPids=@($roots|ForEach-Object{[int]$_.ProcessId});cdp9224Healthy=$cdp;foregroundPid=$fg;automationFlowForeground=$foregroundOwned;apply=[bool]$Apply;closeDeferredToChromePack=$closeDeferred;stoppedExactRootPids=$stopped;manualWindowProtected=$true;normalChromeTouched=$false;policy='NO_ACTIVE_DEMAND=>NO_REOPEN;STALE_PROGRESS=>CIRCUIT_BREAKER;ACTIVE_FRESH=>REUSE_OR_OPEN_ONE;ONLY_DEDICATED_9224_PROFILE_MANAGED;FOREGROUND_MANUAL_USE_PROTECTED;ROOT_TERMINATION_DISABLED;EXACT_CLEANUP_OWNER_REQUIRED'}
 Save $out;$out|ConvertTo-Json -Depth 40 -Compress;exit 0
