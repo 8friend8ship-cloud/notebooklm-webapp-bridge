@@ -1,0 +1,6 @@
+# Keep approved Chrome Governor source bytes stable across Windows checkouts.
+local-agent/governor/ChromeExtensionGovernor.ps1 -text
+local-agent/governor/ChromeExtensionGovernorOneShot.ps1 -text
+local-agent/governor/RunChromeGovernorReadbackV2.ps1 -text
+local-agent/governor/GovernorDriveSync.ps1 -text
+local-agent/governor/scanChromeInventory.js -text
