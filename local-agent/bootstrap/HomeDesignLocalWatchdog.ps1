@@ -140,7 +140,7 @@ function EnsureBootstrapPinned{
       $o.state='LOCAL_PIN_VERIFIED_RUNNING_IDENTITY_UNVERIFIED'
     }else{
       $quotedPath='"'+$BootstrapLocal+'"'
-      $null=Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',$quotedPath) -WindowStyle Hidden -ErrorAction Stop
+      $null=Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',$quotedPath,'-Loop') -WindowStyle Hidden -ErrorAction Stop
       $o.restarted=$true
       $o.state='LOCAL_PIN_VERIFIED_START_REQUESTED'
     }
