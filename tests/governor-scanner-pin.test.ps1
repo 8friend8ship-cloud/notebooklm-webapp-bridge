@@ -15,17 +15,13 @@ function Invoke-WebRequest {
   [IO.File]::WriteAllBytes($OutFile,$script:payload)
 }
 function Fallback-Inventory {return @([pscustomobject]@{id='fallback'})}
-function Hash-Bytes([byte[]]$Bytes){
-  $sha=[Security.Cryptography.SHA256]::Create()
-  try{return ([BitConverter]::ToString($sha.ComputeHash($Bytes))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
-}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('chrome-scanner-pin-test-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($root)
 $path=Join-Path $root 'scanner.js'
 $good=[Text.Encoding]::UTF8.GetBytes('approved fixture')
 $bad=[Text.Encoding]::UTF8.GetBytes('unapproved fixture')
-$hash=Hash-Bytes $good
-$badHash=Hash-Bytes $bad
+$hash='215f39884604154ce56a91209f5e8e00337a2799bc7168a29c148eb3f41af913'
+$badHash='e4afc4687db9cfe2849130800df1a6502db44cae4acd6609218e24a137a68b91'
 $script:fetchCount=0;$script:failFetch=$false;$script:payload=$good
 $results=@()
 try{
