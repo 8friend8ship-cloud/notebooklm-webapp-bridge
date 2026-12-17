@@ -27,10 +27,6 @@ $results=@()
 try{
   [IO.File]::WriteAllBytes($path,$good)
   $ok=Ensure-ApprovedScanner 'fixture' $path $hash
-  if(-not $ok){
-    try{$actual=(Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash}catch{$actual='HASH_ERROR: '+$_.Exception.Message}
-    throw ('CACHE_DIAGNOSTIC expected='+$hash+' actual='+$actual+' ps='+$PSVersionTable.PSVersion+' exists='+(Test-Path -LiteralPath $path))
-  }
   $results+=@{case='approved-cache-no-fetch';pass=($ok -and $script:fetchCount -eq 0)}
 
   Remove-Item -LiteralPath $path
