@@ -1,4 +1,4 @@
-﻿param([switch]$KickStableAgent,[switch]$StatusOnly,[switch]$RunGovernor,[switch]$ApplyStableBridge,[switch]$ApplyStableBridgeChild,[switch]$BridgeStatusOnly)
+﻿param([switch]$SyncDrive,[switch]$KickStableAgent,[switch]$StatusOnly,[switch]$RunGovernor,[switch]$ApplyStableBridge,[switch]$ApplyStableBridgeChild,[switch]$BridgeStatusOnly)
 $ErrorActionPreference='Continue'
 $ProgressPreference='SilentlyContinue'
 $Base=Join-Path $env:LOCALAPPDATA 'HomeDesignAutomationV7'
@@ -129,6 +129,53 @@ function RunApprovedGovernor{
   }catch{$R['ok']=$false;$R['error']='APPROVED_ONESHOT_REPORT_NOT_FRESH_OR_VALID'}
   return $R
 }
+function Get-GovernorDigest([string]$Path){
+  if(-not (Test-Path -LiteralPath $Path -PathType Leaf)){return $null}
+  $stream=[IO.File]::OpenRead($Path);$sha=[Security.Cryptography.SHA256]::Create()
+  try{return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}
+  finally{$sha.Dispose();$stream.Dispose()}
+}
+function Invoke-GovernorDriveSync($GovernorRun){
+  $syncPath=Join-Path $GovRoot 'GovernorDriveSync.ps1'
+  $syncSha='1ba72f1bba379307e9068efcff2cb0d4824653870f0cc6c25b30a62a3c8907ed'
+  $start=[DateTime]::UtcNow
+  $result=[ordered]@{ok=$false;status='SYNC_NOT_VERIFIED'}
+  try{
+    $g=ReadJson $GovStatePath
+    if(-not $g -or $g.scanEngine -ne 'NODE' -or [string]::IsNullOrWhiteSpace([string]$g.policyUpdatedAt) -or
+       [string]$g.generatedAt -ne [string]$GovernorRun.reportGeneratedAt){throw 'GOVERNOR_POLICY_OR_REPORT_NOT_VERIFIED'}
+    $r=Invoke-ApprovedGovernorSource $syncPath $syncSha
+    if(-not $r.ok){throw 'SYNC_SOURCE_OR_EXECUTION_FAILED'}
+    $s=ReadJson (Join-Path $GovRoot 'drive-sync.json')
+    if(-not $s -or -not $s.ok -or $s.status -ne 'SYNCED'){throw 'SYNC_STATUS_FAILED'}
+    if([DateTimeOffset]::Parse([string]$s.at).UtcDateTime -lt $start.AddSeconds(-2)){throw 'SYNC_STATUS_STALE'}
+    if(-not $s.path -or -not $s.outDir){throw 'SYNC_TARGET_MISSING'}
+    $expectedDir=Join-Path ([string]$s.path) 'Chrome_Extension_Governor'
+    if([IO.Path]::GetFullPath([string]$s.outDir) -ne [IO.Path]::GetFullPath($expectedDir)){throw 'SYNC_TARGET_MISMATCH'}
+    $report=Get-GovernorDigest $GovStatePath
+    $inventory=Get-GovernorDigest $InventoryPath
+    $targetReport=Get-GovernorDigest (Join-Path $expectedDir 'CHROME_EXTENSION_GOVERNOR_RESULT.json')
+    $targetInventory=Get-GovernorDigest (Join-Path $expectedDir 'CHROME_EXTENSION_INVENTORY.json')
+    $g=ReadJson $GovStatePath
+    if(-not $report -or -not $inventory -or $report -ne $s.reportSha256 -or $inventory -ne $s.inventorySha256 -or
+       $report -ne $targetReport -or $inventory -ne $targetInventory -or
+       [string]$g.generatedAt -ne [string]$GovernorRun.reportGeneratedAt){throw 'SYNC_PAIR_READBACK_MISMATCH'}
+    $result.ok=$true;$result.status='SYNCED';$result.reportSha256=$report;$result.inventorySha256=$inventory
+  }catch{$result.error=$_.Exception.Message}
+  return $result
+}
+function Invoke-GovernorCycle([bool]$WithSync){
+  $mutex=[Threading.Mutex]::new($false,'HomeDesignChromeGovernorCycleV1')
+  $owned=$false
+  try{
+    try{$owned=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
+    if(-not $owned){return @{governorRun=@{ok=$false;error='CYCLE_ALREADY_RUNNING'};driveSync=@{ok=$false;status='CYCLE_ALREADY_RUNNING'}}}
+    $run=RunApprovedGovernor
+    $sync=@{ok=$false;status='NOT_REQUESTED'}
+    if($WithSync -and $run.ok){$sync=Invoke-GovernorDriveSync $run}
+    return @{governorRun=$run;driveSync=$sync}
+  }finally{if($owned){try{$mutex.ReleaseMutex()}catch{}};$mutex.Dispose()}
+}
 if($ApplyStableBridgeChild){$R=RunBridgeApply;$R|ConvertTo-Json -Depth 30 -Compress;if($R.ok){exit 0}else{exit 2}}
 if($ApplyStableBridge){
   $Args=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',"`"$PSCommandPath`"",'-ApplyStableBridgeChild')
@@ -140,7 +187,14 @@ if($BridgeStatusOnly){
   try{$Rel=GetBridgeRelease;$M=ReadJson (Join-Path $ExtensionRoot 'manifest.json');$H=HostHealth;$Integrity=TestBridgeRelease $Rel;$Apply=ReadJson $BridgeApplyResultPath;$S=[ordered]@{ok=([bool]($M -and [string]$M.version -eq [string]$Rel.version -and $Integrity -and $H -and $H.ok));action='BRIDGE_STATUS_ONLY';at=(Get-Date).ToString('o');targetBridge=[string]$Rel.version;bridgeVersion=$(if($M){[string]$M.version}else{'UNKNOWN'});integrityOk=[bool]$Integrity;hostHealthy=$(if($H){[bool]$H.ok}else{$false});hostVersion=$(if($H){[string]$H.version}else{'UNKNOWN'});hostAsyncJobs=$(if($H){[bool]$H.asyncJobs}else{$false});dedicatedChromeRunning=((Dedicated).Count -gt 0);applyResult=$Apply};$S|ConvertTo-Json -Depth 30 -Compress;if($S.ok){exit 0}else{exit 2}}catch{[ordered]@{ok=$false;action='BRIDGE_STATUS_ONLY';error=$_.Exception.Message;at=(Get-Date).ToString('o')}|ConvertTo-Json -Compress;exit 2}
 }
 if($StatusOnly){RuntimeStatus|ConvertTo-Json -Depth 30 -Compress;exit 0}
-if($RunGovernor){$R=RunApprovedGovernor;$S=RuntimeStatus $R;$S|ConvertTo-Json -Depth 30 -Compress;if($R.ok){exit 0}else{exit 2}}
+if($SyncDrive -and -not $RunGovernor){[ordered]@{ok=$false;error='SYNC_REQUIRES_RUN_GOVERNOR'}|ConvertTo-Json -Compress;exit 2}
+if($RunGovernor){
+  $cycle=Invoke-GovernorCycle ([bool]$SyncDrive)
+  $R=$cycle.governorRun;$S=RuntimeStatus $R
+  if($SyncDrive){$S['driveSync']=$cycle.driveSync}
+  $S|ConvertTo-Json -Depth 30 -Compress
+  if($R.ok -and (-not $SyncDrive -or $cycle.driveSync.ok)){exit 0}else{exit 2}
+}
 if($KickStableAgent){
   try{
     $MetaResp=GitHubContent 'local-agent/stable/agent.json' 'main' 10;$Meta=(DecodeGitHubText $MetaResp)|ConvertFrom-Json;if(-not $Meta.enabled){throw 'LOCAL_AGENT_STABLE_DISABLED'}
