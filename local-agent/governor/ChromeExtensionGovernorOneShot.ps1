@@ -40,7 +40,15 @@ function Get-InventoryFast{
   if($node -and (Test-Path -LiteralPath $ScannerPath)){
     try{
       & $node.Source $ScannerPath --normalRoot $NormalRoot --dedicatedUserData $DedicatedUserData --dedicatedExtensionRoot $DedicatedExtensionRoot --output $RawInventoryPath *> (Join-Path $GovRoot 'node-scan.log')
-      if($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $RawInventoryPath)){$items=@(Read-Json $RawInventoryPath);$count=$items.Count;return [pscustomobject]@{engine=$engine;ok=$true;error='';items=$items;count=$count}}
+      if($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $RawInventoryPath)){
+        $raw=Get-Content -LiteralPath $RawInventoryPath -Raw -Encoding UTF8
+        if([string]::IsNullOrWhiteSpace($raw) -or -not $raw.TrimStart().StartsWith('[')){throw 'NODE_INVENTORY_NOT_ARRAY'}
+        $parsed=ConvertFrom-Json -InputObject $raw -ErrorAction Stop
+        $items=@()
+        foreach($entry in $parsed){if($null -eq $entry){throw 'NODE_INVENTORY_NULL_ENTRY'};$items+=$entry}
+        $count=$items.Count
+        return [pscustomobject]@{engine=$engine;ok=$true;error='';items=$items;count=$count}
+      }
       $error='NODE_SCAN_NONZERO_OR_NO_OUTPUT'
     }catch{$error=$_.Exception.Message}
   }else{$error='NODE_NOT_FOUND'}
