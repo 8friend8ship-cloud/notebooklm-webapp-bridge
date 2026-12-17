@@ -12,12 +12,15 @@ $KeepAliveLocal=Join-Path $Root 'DesktopCommanderKeepAlive.ps1'
 $OpenAISyncLocal=Join-Path $Root 'OpenAIWebSyncGuard.ps1'
 $DriveMirrorFixLocal=Join-Path $Root 'DriveMirrorExactDiffFinalize.py'
 $PythonControlLocal=Join-Path $Root 'central_control_worker_v1.py'
-$WatchdogCommit='6b046fd8fbbde8edf196deb603a61d15a7d72632'
+$WatchdogCommit='2bff5efffa76c049db0ce804bd3726f0cf92d815'
 $KeepAliveCommit='178eb2c03fcc1b992d94e03fe0d9873cc9cd9a55'
 $KeepAliveBlob='dd9000c76c76e62c5da982f6fc7ee2ffbd56357c'
-$WatchdogBlob='3272474edbb1fed0a0654c589df98b37e0c9f4c2'
+$WatchdogBlob='a06a018ea2c785152fa96a7a0a7b0ff3b53dcd55'
 $ResumeCommit='27eb9776b4e065c69e2563326435d314254cf4b1'
 $ResumeBlob='d3c3704c1534d3508f6411cd98c7125ca5f47187'
+# Review baseline only. Production release requires separate approval.
+$BootstrapCommit='c567385ebf35d132cd839c68a6960825e07bf298'
+$BootstrapBlob='35c6c57201d3933b1f54cb216d02a74f2928e7c2'
 New-Item -ItemType Directory -Force -Path $Root|Out-Null
 function Log([string]$m){
   try {
@@ -81,6 +84,14 @@ function RefreshPinnedFile([string]$Commit,[string]$Blob,[string]$RepoPath,[stri
   Invoke-WebRequest -UseBasicParsing -Uri $u -Headers @{'User-Agent'='HomeDesign-AutoResume-V13-Pinned'} -OutFile $tmp -TimeoutSec 30
   $actual=(GitBlobSha1 $tmp).ToLowerInvariant();if($actual-ne$Blob.ToLowerInvariant()){Remove-Item $tmp -Force -ErrorAction SilentlyContinue;throw("${Label}_PIN_SHA_MISMATCH actual=$actual expected=$Blob")}
   Move-Item -LiteralPath $tmp -Destination $Dest -Force;Log ($Label+'_PINNED sha='+$actual);return $actual
+}
+function Test-LocalPinnedBlob([string]$Path,[string]$Expected) {
+  if($Expected -notmatch '^[0-9a-fA-F]{40}$'){return $false}
+  try{return ((Test-Path -LiteralPath $Path -PathType Leaf) -and ((GitBlobSha1 $Path) -ieq $Expected))}catch{return $false}
+}
+function Test-PinnedLane([string]$Commit,[string]$Path,[string]$Blob) {
+  if($Commit -notmatch '^[0-9a-fA-F]{40}$'){return $false}
+  return (Test-LocalPinnedBlob $Path $Blob)
 }
 function BootstrapLoopPresent{try{return @((Get-CimInstance Win32_Process -ErrorAction SilentlyContinue|Where-Object{$_.Name -match 'powershell|pwsh' -and $_.CommandLine -and $_.CommandLine -like '*AgentBootstrap.ps1*' -and $_.CommandLine -match '(?i)(?:^|\s)-Loop(?:\s|$)'})).Count -gt 0}catch{return $false}}
 function DriveMirrorFixRunning{try{return @((Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue|Where-Object{$_.CommandLine -and $_.CommandLine -like '*DriveMirrorExactDiffFinalize.py*'})).Count -gt 0}catch{return $false}}
@@ -154,12 +165,14 @@ try{
   }
 }catch{Log ('MORNING_INTERACTIVE_RESUME_EXCEPTION '+$_.Exception.Message)}
 try{$taskRepair=RepairVisibleScheduledActions;Log ('HIDDEN_TASK_REPAIR count='+@($taskRepair).Count)}catch{Log ('HIDDEN_TASK_REPAIR_FAILED '+$_.Exception.Message)}
-try{[void](RefreshPinnedFile $WatchdogCommit $WatchdogBlob 'local-agent/bootstrap/HomeDesignLocalWatchdog.ps1' $WatchdogLocal 'WATCHDOG')}catch{Log ('WATCHDOG_REFRESH_FAILED '+$_.Exception.Message);if(-not(Test-Path -LiteralPath $WatchdogLocal)){exit 2}}
+try{[void](RefreshPinnedFile $WatchdogCommit $WatchdogBlob 'local-agent/bootstrap/HomeDesignLocalWatchdog.ps1' $WatchdogLocal 'WATCHDOG')}catch{Log ('WATCHDOG_REFRESH_FAILED '+$_.Exception.Message)}
+$watchdogPinOk=Test-PinnedLane $WatchdogCommit $WatchdogLocal $WatchdogBlob
+if(-not $watchdogPinOk){Log 'WATCHDOG_LOCAL_PIN_HOLD_EXTERNAL_STATE_UNCHANGED'}
 # Explicit local repair pin: fail closed instead of silently restoring the old receipt writer.
 $KeepAliveRepairSha='f4e12914f001f9a1a8e7883019df1349e60b9148db7cab48302a50405491f2a3'
 try{if((Get-FileHash -LiteralPath $KeepAliveLocal -Algorithm SHA256 -ErrorAction Stop).Hash -ine $KeepAliveRepairSha){throw 'REPAIR_SHA_MISMATCH'};Log ('KEEPALIVE_LOCAL_REPAIR_PIN_VERIFIED sha='+$KeepAliveRepairSha)}catch{Log ('KEEPALIVE_LOCAL_REPAIR_PIN_HOLD '+$_.Exception.Message);exit 8}
-try{[void](RefreshFile 'local-agent/bootstrap/AgentBootstrap.ps1' $BootstrapLocal 'BOOTSTRAP')}catch{Log ('BOOTSTRAP_REFRESH_FAILED '+$_.Exception.Message);if(-not(Test-Path -LiteralPath $BootstrapLocal)){exit 2}}
-try{[void](RefreshPinnedFile $ResumeCommit $ResumeBlob 'local-agent/bootstrap/RESUME_LOCAL_AGENT_ONCE.ps1' $ResumeLocal 'RESUME_SCRIPT')}catch{Log ('RESUME_REFRESH_FAILED '+$_.Exception.Message);if(-not(Test-Path -LiteralPath $ResumeLocal)){exit 2}}
+try{[void](RefreshPinnedFile $BootstrapCommit $BootstrapBlob 'local-agent/bootstrap/AgentBootstrap.ps1' $BootstrapLocal 'BOOTSTRAP')}catch{Log ('BOOTSTRAP_PIN_REFRESH_FAILED '+$_.Exception.Message)}
+try{[void](RefreshPinnedFile $ResumeCommit $ResumeBlob 'local-agent/bootstrap/RESUME_LOCAL_AGENT_ONCE.ps1' $ResumeLocal 'RESUME_SCRIPT')}catch{Log ('RESUME_PIN_REFRESH_FAILED '+$_.Exception.Message)}
 try{[void](RefreshFile 'local-agent/bootstrap/OpenAIWebSyncGuard.ps1' $OpenAISyncLocal 'OPENAI_WEB_SYNC')}catch{Log ('OPENAI_WEB_SYNC_REFRESH_FAILED '+$_.Exception.Message)}
 Log 'DRIVE_MIRROR_LEGACY_REFRESH_SKIPPED_G_PRIMARY_F_TEMP_ONLY'
 $pcOwner=Get-ScheduledTask -TaskName 'HomeDesignAutomation-PythonControl' -ErrorAction SilentlyContinue
@@ -259,11 +272,15 @@ if(Test-Path -LiteralPath $OpenAISyncLocal){
   try{$syncRaw=& powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $OpenAISyncLocal -Apply 2>&1|Out-String;$syncRc=$LASTEXITCODE;$receiptPath=Join-Path $Root 'OPENAI_WEB_SYNC_GUARD_LAST.json';$receiptExists=Test-Path -LiteralPath $receiptPath;Log ('OPENAI_WEB_SYNC_EXIT='+$syncRc+' output_chars='+$syncRaw.Length+' receipt_exists='+$receiptExists+' receipt_path='+$receiptPath)}catch{Log ('OPENAI_WEB_SYNC_EXCEPTION '+$_.Exception.Message)}
 }
 Log 'DRIVE_MIRROR_LEGACY_AUTORUN_DISABLED_G_PRIMARY_F_TEMP_ONLY'
+$bootstrapLaunchOk=$false
+if(Test-PinnedLane $BootstrapCommit $BootstrapLocal $BootstrapBlob){
 try{
   $psi=New-Object Diagnostics.ProcessStartInfo
   $psi.FileName='powershell.exe';$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
   $psi.Arguments="-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$BootstrapLocal`""
-  $bp=[Diagnostics.Process]::Start($psi)
+  $bp=[Diagnostics.Process]::Start($psi);$bootstrapLaunchOk=$true
   Log ('BOOTSTRAP_ONESHOT_STARTED pid='+$bp.Id)
 }catch{Log ('BOOTSTRAP_ONESHOT_START_FAILED '+$_.Exception.Message)}
-try{& powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $ResumeLocal;$rc=$LASTEXITCODE;Log ("RESUME_EXIT=$rc HOST_HEALTH="+(HostHealthy)+" BOOTSTRAP_LOOP="+(BootstrapLoopPresent));if(-not $kaReceiptVerified){exit 7};exit $rc}catch{Log ('RESUME_EXCEPTION '+$_.Exception.Message);exit 3}
+}else{Log 'BOOTSTRAP_HOLD_UNVERIFIED'}
+if(Test-PinnedLane $ResumeCommit $ResumeLocal $ResumeBlob){
+try{& powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $ResumeLocal;$rc=$LASTEXITCODE;Log ("RESUME_EXIT=$rc HOST_HEALTH="+(HostHealthy)+" BOOTSTRAP_LOOP="+(BootstrapLoopPresent));if(-not $kaReceiptVerified){exit 7};if($rc -ne 0){exit $rc};if(-not $bootstrapLaunchOk -or -not $watchdogPinOk){exit 7};exit 0}catch{Log ('RESUME_EXCEPTION '+$_.Exception.Message);exit 3}}else{Log 'RESUME_HOLD_UNVERIFIED';exit 7}
