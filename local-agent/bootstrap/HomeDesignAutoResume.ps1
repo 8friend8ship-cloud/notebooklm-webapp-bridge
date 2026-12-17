@@ -12,10 +12,11 @@ $KeepAliveLocal=Join-Path $Root 'DesktopCommanderKeepAlive.ps1'
 $OpenAISyncLocal=Join-Path $Root 'OpenAIWebSyncGuard.ps1'
 $DriveMirrorFixLocal=Join-Path $Root 'DriveMirrorExactDiffFinalize.py'
 $PythonControlLocal=Join-Path $Root 'central_control_worker_v1.py'
-$WatchdogCommit='2bff5efffa76c049db0ce804bd3726f0cf92d815'
-$KeepAliveCommit='178eb2c03fcc1b992d94e03fe0d9873cc9cd9a55'
-$KeepAliveBlob='dd9000c76c76e62c5da982f6fc7ee2ffbd56357c'
-$WatchdogBlob='a06a018ea2c785152fa96a7a0a7b0ff3b53dcd55'
+$WatchdogCommit='1f0d880a0a6fb20be6303aa3f92bf3ff76bc2ba3'
+# Historical repository KeepAlive 178eb2c has a different execution contract.
+# The existing owner uses the separately verified local receipt repair.
+$KeepAliveLocalBlob='827d8ddf31e3d8b37012f81a341019065939c9d1'
+$WatchdogBlob='2d5ca3ddb8084438382bb7723b5c0da2f3469e46'
 $ResumeCommit='27eb9776b4e065c69e2563326435d314254cf4b1'
 $ResumeBlob='d3c3704c1534d3508f6411cd98c7125ca5f47187'
 # Review baseline only. Production release requires separate approval.
@@ -84,6 +85,14 @@ function RefreshPinnedFile([string]$Commit,[string]$Blob,[string]$RepoPath,[stri
   Invoke-WebRequest -UseBasicParsing -Uri $u -Headers @{'User-Agent'='HomeDesign-AutoResume-V13-Pinned'} -OutFile $tmp -TimeoutSec 30
   $actual=(GitBlobSha1 $tmp).ToLowerInvariant();if($actual-ne$Blob.ToLowerInvariant()){Remove-Item $tmp -Force -ErrorAction SilentlyContinue;throw("${Label}_PIN_SHA_MISMATCH actual=$actual expected=$Blob")}
   Move-Item -LiteralPath $tmp -Destination $Dest -Force;Log ($Label+'_PINNED sha='+$actual);return $actual
+}
+function Test-KeepAliveLocalPin([string]$Path,[string]$ExpectedSha256,[string]$ExpectedBlob) {
+  if($ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $ExpectedBlob -notmatch '^[0-9a-fA-F]{40}$'){return $false}
+  try{
+    if(-not (Test-Path -LiteralPath $Path -PathType Leaf)){return $false}
+    $actual=(Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash
+    return (($actual -ieq $ExpectedSha256) -and ((GitBlobSha1 $Path) -ieq $ExpectedBlob))
+  }catch{return $false}
 }
 function Test-LocalPinnedBlob([string]$Path,[string]$Expected) {
   if($Expected -notmatch '^[0-9a-fA-F]{40}$'){return $false}
@@ -170,7 +179,8 @@ $watchdogPinOk=Test-PinnedLane $WatchdogCommit $WatchdogLocal $WatchdogBlob
 if(-not $watchdogPinOk){Log 'WATCHDOG_LOCAL_PIN_HOLD_EXTERNAL_STATE_UNCHANGED'}
 # Explicit local repair pin: fail closed instead of silently restoring the old receipt writer.
 $KeepAliveRepairSha='f4e12914f001f9a1a8e7883019df1349e60b9148db7cab48302a50405491f2a3'
-try{if((Get-FileHash -LiteralPath $KeepAliveLocal -Algorithm SHA256 -ErrorAction Stop).Hash -ine $KeepAliveRepairSha){throw 'REPAIR_SHA_MISMATCH'};Log ('KEEPALIVE_LOCAL_REPAIR_PIN_VERIFIED sha='+$KeepAliveRepairSha)}catch{Log ('KEEPALIVE_LOCAL_REPAIR_PIN_HOLD '+$_.Exception.Message);exit 8}
+if(-not (Test-KeepAliveLocalPin $KeepAliveLocal $KeepAliveRepairSha $KeepAliveLocalBlob)){Log 'KEEPALIVE_LOCAL_REPAIR_PIN_HOLD';exit 8}
+Log ('KEEPALIVE_LOCAL_REPAIR_PIN_VERIFIED sha='+$KeepAliveRepairSha)
 try{[void](RefreshPinnedFile $BootstrapCommit $BootstrapBlob 'local-agent/bootstrap/AgentBootstrap.ps1' $BootstrapLocal 'BOOTSTRAP')}catch{Log ('BOOTSTRAP_PIN_REFRESH_FAILED '+$_.Exception.Message)}
 try{[void](RefreshPinnedFile $ResumeCommit $ResumeBlob 'local-agent/bootstrap/RESUME_LOCAL_AGENT_ONCE.ps1' $ResumeLocal 'RESUME_SCRIPT')}catch{Log ('RESUME_PIN_REFRESH_FAILED '+$_.Exception.Message)}
 try{[void](RefreshFile 'local-agent/bootstrap/OpenAIWebSyncGuard.ps1' $OpenAISyncLocal 'OPENAI_WEB_SYNC')}catch{Log ('OPENAI_WEB_SYNC_REFRESH_FAILED '+$_.Exception.Message)}
@@ -248,7 +258,7 @@ function Get-KeepAliveReceiptGateRepair($Path,$Mirror,$Before,$Start,$End,$Rc,$R
  }catch{return 'HOLD_INVALID_EVIDENCE'}
 }
 $kaReceiptVerified=$false
-if(Test-Path -LiteralPath $KeepAliveLocal){
+if(Test-KeepAliveLocalPin $KeepAliveLocal $KeepAliveRepairSha $KeepAliveLocalBlob){
  try{
   $kaRequest=[guid]::NewGuid().ToString('D');$kaRun=[guid]::NewGuid().ToString('D')
   $kaPath=Join-Path $Root 'REMOTE_DC_KEEPALIVE_LAST.json'
@@ -267,20 +277,24 @@ if(Test-Path -LiteralPath $KeepAliveLocal){
   $kaReceiptVerified=($kaStatus -ceq 'VERIFIED_LOCAL_RECEIPT_PAIR_CLOUD_ACK_PENDING')
   Log ('KEEPALIVE_EXIT='+$kaRc+' status='+$kaStatus+' requestId='+$kaRequest+' runId='+$kaRun)
  }catch{Log ('KEEPALIVE_EXCEPTION '+$_.Exception.Message)}
-}
+}else{Log 'KEEPALIVE_LAUNCH_HOLD_LOCAL_PIN_CHANGED'}
 if(Test-Path -LiteralPath $OpenAISyncLocal){
   try{$syncRaw=& powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $OpenAISyncLocal -Apply 2>&1|Out-String;$syncRc=$LASTEXITCODE;$receiptPath=Join-Path $Root 'OPENAI_WEB_SYNC_GUARD_LAST.json';$receiptExists=Test-Path -LiteralPath $receiptPath;Log ('OPENAI_WEB_SYNC_EXIT='+$syncRc+' output_chars='+$syncRaw.Length+' receipt_exists='+$receiptExists+' receipt_path='+$receiptPath)}catch{Log ('OPENAI_WEB_SYNC_EXCEPTION '+$_.Exception.Message)}
 }
 Log 'DRIVE_MIRROR_LEGACY_AUTORUN_DISABLED_G_PRIMARY_F_TEMP_ONLY'
 $bootstrapLaunchOk=$false
 if(Test-PinnedLane $BootstrapCommit $BootstrapLocal $BootstrapBlob){
-try{
-  $psi=New-Object Diagnostics.ProcessStartInfo
-  $psi.FileName='powershell.exe';$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
-  $psi.Arguments="-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$BootstrapLocal`""
-  $bp=[Diagnostics.Process]::Start($psi);$bootstrapLaunchOk=$true
-  Log ('BOOTSTRAP_ONESHOT_STARTED pid='+$bp.Id)
-}catch{Log ('BOOTSTRAP_ONESHOT_START_FAILED '+$_.Exception.Message)}
+if(BootstrapLoopPresent){
+  $bootstrapLaunchOk=$true;Log 'BOOTSTRAP_LOOP_PRESENT_RUNTIME_IDENTITY_UNVERIFIED'
+}else{
+  try{
+    $psi=New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName='powershell.exe';$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
+    $psi.Arguments="-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$BootstrapLocal`" -Loop"
+    $bp=[Diagnostics.Process]::Start($psi);$bootstrapLaunchOk=$true
+    Log ('BOOTSTRAP_LOOP_START_REQUESTED pid='+$bp.Id)
+  }catch{Log ('BOOTSTRAP_LOOP_START_FAILED '+$_.Exception.Message)}
+}
 }else{Log 'BOOTSTRAP_HOLD_UNVERIFIED'}
 if(Test-PinnedLane $ResumeCommit $ResumeLocal $ResumeBlob){
 try{& powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $ResumeLocal;$rc=$LASTEXITCODE;Log ("RESUME_EXIT=$rc HOST_HEALTH="+(HostHealthy)+" BOOTSTRAP_LOOP="+(BootstrapLoopPresent));if(-not $kaReceiptVerified){exit 7};if($rc -ne 0){exit $rc};if(-not $bootstrapLaunchOk -or -not $watchdogPinOk){exit 7};exit 0}catch{Log ('RESUME_EXCEPTION '+$_.Exception.Message);exit 3}}else{Log 'RESUME_HOLD_UNVERIFIED';exit 7}
