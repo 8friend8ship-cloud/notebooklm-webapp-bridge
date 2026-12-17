@@ -18,11 +18,15 @@ function Get-WakeHash([string]$Path){
 }
 function Write-WakeState($State){
   $tmp=$WakeState+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
+  $backup=$tmp+'.bak';$replaced=$false
   try{
     [IO.File]::WriteAllText($tmp,($State|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
-    if(Test-Path -LiteralPath $WakeState -PathType Leaf){[IO.File]::Replace($tmp,$WakeState,$null)}
+    if(Test-Path -LiteralPath $WakeState -PathType Leaf){[IO.File]::Replace($tmp,$WakeState,$backup);$replaced=$true}
     else{[IO.File]::Move($tmp,$WakeState)}
-  }finally{if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue}}
+  }finally{
+    if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue}
+    if($replaced -and (Test-Path -LiteralPath $backup)){Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue}
+  }
 }
 function Invoke-WakeCycle{
   $start=[DateTime]::UtcNow
