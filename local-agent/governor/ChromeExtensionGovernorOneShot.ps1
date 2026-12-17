@@ -21,7 +21,14 @@ New-Item -ItemType Directory -Force -Path $GovRoot|Out-Null
 function Read-Json([string]$FilePath){if(-not(Test-Path -LiteralPath $FilePath)){return $null};try{return Get-Content -LiteralPath $FilePath -Raw -Encoding UTF8|ConvertFrom-Json}catch{return $null}}
 function Test-ApprovedScanner([string]$Path,[string]$ExpectedSha256){
   if([string]::IsNullOrWhiteSpace($Path) -or $ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$'){return $false}
-  try{return ((Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash -eq $ExpectedSha256)}catch{return $false}
+  $stream=$null;$sha=$null
+  try{
+    $stream=[IO.File]::OpenRead($Path)
+    $sha=[Security.Cryptography.SHA256]::Create()
+    $actual=([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','')
+    return ($actual -eq $ExpectedSha256)
+  }catch{return $false}
+  finally{if($sha){$sha.Dispose()};if($stream){$stream.Dispose()}}
 }
 function Ensure-ApprovedScanner([string]$Url,[string]$Path,[string]$ExpectedSha256){
   if($ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$'){return $false}
