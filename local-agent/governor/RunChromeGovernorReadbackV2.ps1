@@ -13,9 +13,8 @@ $AgentStatePath=Join-Path $AgentRoot 'state.json'
 $VideoJobStatePath=Join-Path $AgentRoot 'video-job-state.json'
 $GovStatePath=Join-Path $GovRoot 'state.json'
 $InventoryPath=Join-Path $GovRoot 'inventory.json'
-$NodeGovPath=Join-Path $GovRoot 'chromeGovernorFast.js'
-$PolicyPath=Join-Path $GovRoot 'policy.json'
-$ReleasePath=Join-Path $GovRoot 'release.json'
+$ApprovedOneShotPath=Join-Path $GovRoot 'ChromeExtensionGovernorOneShot.ps1'
+$ApprovedOneShotSha256='f0c390d9efa3a476b125b59657c518e9b010dd3411d9e8d3342df93ff18f1fc0'
 $AgentFile=Join-Path $AgentRoot 'HomeDesignLocalAgent.ps1'
 $BridgeApplyResultPath=Join-Path $AgentRoot 'NOTEBOOKLM_BRIDGE_APPLY_RESULT.json'
 $Repo='8friend8ship-cloud/notebooklm-webapp-bridge'
@@ -86,12 +85,49 @@ function RuntimeStatus($GovernorRun=$null){
     governorRun=$GovernorRun;governorCycleOk=$(if($A -and $null -ne $A.governorCycleOk){[bool]$A.governorCycleOk}elseif($G -and $null -ne $G.ok){[bool]$G.ok}else{$false});governorSummary=$(if($G){$G.summary}else{$null});governorDriveSyncOk=$(if($A -and $null -ne $A.governorDriveSyncOk){[bool]$A.governorDriveSyncOk}else{$false});governorCentralPath=$(if($A){[string]$A.governorCentralPath}else{''});errors=$(if($A){$A.errors}else{$null});lastError=$(if($A){[string]$A.lastError}else{''})
   }
 }
-function RunNodeLocal{
-  if(-not(Test-Path $NodeGovPath) -or -not(Test-Path $PolicyPath) -or -not(Test-Path $ReleasePath)){return [ordered]@{ok=$false;exitCode=2;error='LOCAL_GOVERNOR_INPUT_MISSING'}}
-  $Node=Get-Command node.exe -ErrorAction SilentlyContinue;if(-not $Node){$Node=Get-Command node -ErrorAction SilentlyContinue};if(-not $Node){return [ordered]@{ok=$false;exitCode=127;error='NODE_NOT_FOUND'}}
-  $Args=@($NodeGovPath,'--normalRoot',$NormalRoot,'--dedicatedUserData',$DedicatedUserData,'--dedicatedExtensionRoot',$ExtensionRoot,'--policy',$PolicyPath,'--release',$ReleasePath,'--agentState',$AgentStatePath,'--report',$GovStatePath,'--inventory',$InventoryPath)
-  $Psi=New-Object Diagnostics.ProcessStartInfo;$Psi.FileName=$Node.Source;$Psi.UseShellExecute=$false;$Psi.CreateNoWindow=$true;$Psi.RedirectStandardOutput=$true;$Psi.RedirectStandardError=$true;$Psi.Arguments=QuoteArgs $Args
-  $P=New-Object Diagnostics.Process;$P.StartInfo=$Psi;[void]$P.Start();$OT=$P.StandardOutput.ReadToEndAsync();$ET=$P.StandardError.ReadToEndAsync();if(-not $P.WaitForExit(30000)){KillTree ([int]$P.Id);try{[void]$P.WaitForExit(3000)}catch{};return [ordered]@{ok=$false;exitCode=124;timedOut=$true;error='NODE_GOVERNOR_LOCAL_TIMEOUT_30S';stdout=$(if($OT.IsCompleted){$OT.Result.Trim()}else{''});stderr=$(if($ET.IsCompleted){$ET.Result.Trim()}else{''})}};$P.WaitForExit();return [ordered]@{ok=($P.ExitCode -eq 0);exitCode=$P.ExitCode;timedOut=$false;stdout=$(if($OT.IsCompleted){$OT.Result.Trim()}else{''});stderr=$(if($ET.IsCompleted){$ET.Result.Trim()}else{''})}
+function Test-ApprovedGovernorSource([string]$SourcePath,[string]$ExpectedSha256){
+  if($ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$'){return $false}
+  $stream=$null;$sha=$null
+  try{
+    $stream=[IO.File]::OpenRead($SourcePath);$sha=[Security.Cryptography.SHA256]::Create()
+    $actual=([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','')
+    return ($actual -eq $ExpectedSha256)
+  }catch{return $false}
+  finally{if($sha){$sha.Dispose()};if($stream){$stream.Dispose()}}
+}
+function Invoke-ApprovedGovernorSource([string]$SourcePath,[string]$ExpectedSha256){
+  if(-not (Test-ApprovedGovernorSource $SourcePath $ExpectedSha256)){return [ordered]@{ok=$false;exitCode=2;timedOut=$false;error='APPROVED_ONESHOT_MISSING_OR_HASH_MISMATCH'}}
+  $P=$null
+  try{
+    $Psi=New-Object Diagnostics.ProcessStartInfo
+    $Psi.FileName=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $Psi.UseShellExecute=$false;$Psi.CreateNoWindow=$true;$Psi.RedirectStandardOutput=$true;$Psi.RedirectStandardError=$true
+    $Psi.Arguments=QuoteArgs @('-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',$SourcePath)
+    $P=New-Object Diagnostics.Process;$P.StartInfo=$Psi;[void]$P.Start()
+    $OT=$P.StandardOutput.ReadToEndAsync();$ET=$P.StandardError.ReadToEndAsync()
+    if(-not $P.WaitForExit(90000)){
+      KillTree ([int]$P.Id);try{[void]$P.WaitForExit(3000)}catch{}
+      return [ordered]@{ok=$false;exitCode=124;timedOut=$true;error='APPROVED_ONESHOT_TIMEOUT'}
+    }
+    $P.WaitForExit()
+    return [ordered]@{ok=($P.ExitCode -eq 0);exitCode=$P.ExitCode;timedOut=$false;stdout=$(if($OT.IsCompleted){$OT.Result.Trim()}else{''});stderr=$(if($ET.IsCompleted){$ET.Result.Trim()}else{''})}
+  }catch{return [ordered]@{ok=$false;exitCode=2;timedOut=$false;error=$_.Exception.Message}}
+  finally{if($P){$P.Dispose()}}
+}
+function RunApprovedGovernor{
+  $started=[DateTime]::UtcNow
+  $R=Invoke-ApprovedGovernorSource $ApprovedOneShotPath $ApprovedOneShotSha256
+  if(-not $R.ok){return $R}
+  $G=ReadJson $GovStatePath
+  try{
+    $fresh=$G -and ([DateTimeOffset]::Parse([string]$G.generatedAt).UtcDateTime -ge $started.AddSeconds(-2))
+    $count=0;if($G){foreach($item in @($G.extensions)){if($null -ne $item){$count++}}}
+    if(-not $fresh -or -not $G.ok -or $G.scanEngine -ne 'NODE' -or $G.summary.total -ne $count){
+      $R['ok']=$false;$R['error']='APPROVED_ONESHOT_REPORT_NOT_FRESH_OR_VALID';return $R
+    }
+    $R['reportGeneratedAt']=[string]$G.generatedAt;$R['scanEngine']=[string]$G.scanEngine
+  }catch{$R['ok']=$false;$R['error']='APPROVED_ONESHOT_REPORT_NOT_FRESH_OR_VALID'}
+  return $R
 }
 if($ApplyStableBridgeChild){$R=RunBridgeApply;$R|ConvertTo-Json -Depth 30 -Compress;if($R.ok){exit 0}else{exit 2}}
 if($ApplyStableBridge){
@@ -104,7 +140,7 @@ if($BridgeStatusOnly){
   try{$Rel=GetBridgeRelease;$M=ReadJson (Join-Path $ExtensionRoot 'manifest.json');$H=HostHealth;$Integrity=TestBridgeRelease $Rel;$Apply=ReadJson $BridgeApplyResultPath;$S=[ordered]@{ok=([bool]($M -and [string]$M.version -eq [string]$Rel.version -and $Integrity -and $H -and $H.ok));action='BRIDGE_STATUS_ONLY';at=(Get-Date).ToString('o');targetBridge=[string]$Rel.version;bridgeVersion=$(if($M){[string]$M.version}else{'UNKNOWN'});integrityOk=[bool]$Integrity;hostHealthy=$(if($H){[bool]$H.ok}else{$false});hostVersion=$(if($H){[string]$H.version}else{'UNKNOWN'});hostAsyncJobs=$(if($H){[bool]$H.asyncJobs}else{$false});dedicatedChromeRunning=((Dedicated).Count -gt 0);applyResult=$Apply};$S|ConvertTo-Json -Depth 30 -Compress;if($S.ok){exit 0}else{exit 2}}catch{[ordered]@{ok=$false;action='BRIDGE_STATUS_ONLY';error=$_.Exception.Message;at=(Get-Date).ToString('o')}|ConvertTo-Json -Compress;exit 2}
 }
 if($StatusOnly){RuntimeStatus|ConvertTo-Json -Depth 30 -Compress;exit 0}
-if($RunGovernor){$R=RunNodeLocal;$S=RuntimeStatus $R;$S|ConvertTo-Json -Depth 30 -Compress;if($R.ok){exit 0}else{exit 2}}
+if($RunGovernor){$R=RunApprovedGovernor;$S=RuntimeStatus $R;$S|ConvertTo-Json -Depth 30 -Compress;if($R.ok){exit 0}else{exit 2}}
 if($KickStableAgent){
   try{
     $MetaResp=GitHubContent 'local-agent/stable/agent.json' 'main' 10;$Meta=(DecodeGitHubText $MetaResp)|ConvertFrom-Json;if(-not $Meta.enabled){throw 'LOCAL_AGENT_STABLE_DISABLED'}
