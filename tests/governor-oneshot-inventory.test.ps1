@@ -10,7 +10,7 @@ foreach ($name in @('Read-Json','Get-InventoryFast','Classify')) {
   . ([scriptblock]::Create($fn[0].Extent.Text))
 }
 # Isolate scanner invocation and fallback from network and real profiles.
-function Refresh-File([string]$Url,[string]$Path) { return $true }
+function Ensure-ApprovedScanner([string]$Url,[string]$Path,[string]$ExpectedSha256) { return $true }
 function Fallback-Inventory { return @() }
 $root = Join-Path ([IO.Path]::GetTempPath()) ('chrome-oneshot-test-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($root)
