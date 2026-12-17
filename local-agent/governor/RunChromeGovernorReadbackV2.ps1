@@ -1,4 +1,4 @@
-param([switch]$KickStableAgent,[switch]$StatusOnly,[switch]$RunGovernor,[switch]$ApplyStableBridge,[switch]$ApplyStableBridgeChild,[switch]$BridgeStatusOnly)
+﻿param([switch]$KickStableAgent,[switch]$StatusOnly,[switch]$RunGovernor,[switch]$ApplyStableBridge,[switch]$ApplyStableBridgeChild,[switch]$BridgeStatusOnly)
 $ErrorActionPreference='Continue'
 $ProgressPreference='SilentlyContinue'
 $Base=Join-Path $env:LOCALAPPDATA 'HomeDesignAutomationV7'
