@@ -1,3 +1,4 @@
+import './taedi-install.js';
 // One isolated preference per origin. Does not read the host app's sessions or form fields.
 import {openLocal, language} from './local-first.mjs';
 const app="notebooklm-webapp-bridge", options=["ko", "en"], fallback="ko";
